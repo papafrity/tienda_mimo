@@ -15,6 +15,9 @@ function showDashboard() {
     loginScreen.classList.add('hidden');
     dashboard.classList.remove('hidden');
     loadProducts();
+    // Refrescar pedidos y estadísticas al iniciar sesión (antes quedaban en 0 hasta pulsar "Actualizar")
+    if (typeof loadOrders === 'function') loadOrders();
+    if (typeof loadStats === 'function') loadStats();
 }
 
 function showLogin() {
@@ -1490,6 +1493,9 @@ document.getElementById('addRateBtn').addEventListener('click', async () => {
 loadShippingRates();
 
 // ─── STATISTICS ──────────────────────────────────────────────
+// Estados que implican que el pago ya se acreditó (para facturación y conteo de pagados)
+const PAID_ORDER_STATUSES = ['paid', 'shipped', 'delivered'];
+
 async function loadStats(period = 'all') {
     try {
         const snapshot = await db.collection('orders').get();
@@ -1534,9 +1540,9 @@ async function loadStats(period = 'all') {
 
             if (include) {
                 totalCount++;
-                if (o.status === 'paid') {
+                if (PAID_ORDER_STATUSES.includes(o.status)) {
                     paidCount++;
-                    totalRevenue += o.total || 0;
+                    totalRevenue += Number(o.total) || 0;
                     (o.cart || []).forEach(item => {
                         const key = item.name || item.id;
                         productCount[key] = (productCount[key] || 0) + item.qty;
@@ -1559,7 +1565,7 @@ async function loadStats(period = 'all') {
                     <div style="flex:1;height:6px;background:rgba(0,240,255,.1);border-radius:3px;overflow:hidden">
                         <div style="height:100%;width:${(qty / sorted[0][1]) * 100}%;background:var(--gradient-glow);border-radius:3px;transition:width .5s"></div>
                     </div>
-                    <span style="font-size:.85rem;min-width:0;flex:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${name}</span>
+                    <span style="font-size:.85rem;min-width:0;flex:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escRevHtml(name)}</span>
                     <span style="color:var(--accent-color);font-weight:700;font-size:.85rem;min-width:30px;text-align:right">${qty}</span>
                 </div>
             `).join('');
@@ -1603,46 +1609,70 @@ async function loadOrders() {
     const tbody = document.getElementById('ordersList');
     if (!tbody) return;
     try {
-        let query = db.collection('orders').orderBy('createdAt', 'desc');
-        if (filter !== 'all') query = query.where('status', '==', filter);
-        const snapshot = await query.get();
+        // Traemos todos los pedidos ordenados por fecha y filtramos en el cliente.
+        // Así el filtro por estado no depende de un índice compuesto en Firestore.
+        let snapshot;
+        try {
+            snapshot = await db.collection('orders').orderBy('createdAt', 'desc').get();
+        } catch (orderErr) {
+            console.warn('No se pudo ordenar por createdAt, se cargan sin orden:', orderErr);
+            snapshot = await db.collection('orders').get();
+        }
+        const orders = [];
+        snapshot.forEach(doc => orders.push({ id: doc.id, data: doc.data() || {} }));
+        const toMillis = (v) => {
+            if (!v) return 0;
+            if (typeof v.toMillis === 'function') return v.toMillis();
+            if (typeof v.toDate === 'function') return v.toDate().getTime();
+            const t = new Date(v).getTime();
+            return isNaN(t) ? 0 : t;
+        };
+        orders.sort((a, b) => toMillis(b.data.createdAt) - toMillis(a.data.createdAt));
+
         tbody.innerHTML = '';
-        
         let matchCount = 0;
-        
-        snapshot.forEach(doc => {
-            const o = doc.data();
-            const id = doc.id;
+
+        orders.forEach(({ id, data: o }) => {
+            if (filter !== 'all' && o.status !== filter) return;
+
             const dateObj = o.createdAt ? (o.createdAt.toDate ? o.createdAt.toDate() : new Date(o.createdAt)) : null;
             const dateStr = dateObj ? dateObj.toLocaleDateString('es-AR') : '-';
-            
+
             // Client Filter
             const cName = (o.customer?.name || '').toLowerCase();
             if (clientFilter && !cName.includes(clientFilter)) return;
-            
+
             // Location Filter
             const cLoc = `${o.customer?.province || ''} ${o.customer?.city || ''} ${o.shippingProvince || ''}`.toLowerCase();
             if (locationFilter && !cLoc.includes(locationFilter)) return;
-            
-            // Date Filter
-            if (dateFilter && dateObj) {
+
+            // Date Filter (los pedidos sin fecha no coinciden con un filtro de fecha)
+            if (dateFilter) {
+                if (!dateObj) return;
                 const [y, m, d] = dateFilter.split('-');
                 if (dateObj.getFullYear() != y || dateObj.getMonth() + 1 != m || dateObj.getDate() != d) return;
             }
 
             matchCount++;
-            
+
+            const customerName = o.customer?.name || '—';
+            const status = o.status || 'initiated';
+            const statusColor = status === 'paid' || status === 'delivered' ? '#2ed573' : status === 'shipped' ? '#00f0ff' : status === 'cancelled' ? '#ff4757' : status === 'initiated' ? '#888' : '#ffc107';
+            const statusBg = status === 'paid' ? 'rgba(46,213,115,.15)' : status === 'shipped' ? 'rgba(0,240,255,.15)' : status === 'delivered' ? 'rgba(46,213,115,.1)' : status === 'cancelled' ? 'rgba(255,71,87,.15)' : status === 'initiated' ? 'rgba(255,255,255,.05)' : 'rgba(255,193,7,.15)';
+            const nextButtons = (statusFlow[status] || []).map(next => `<button class="action-btn status-btn" data-id="${escRevHtml(id)}" data-next="${next}" title="Marcar como ${statusLabels[next]}">${next === 'cancelled' ? '❌' : next === 'paid' ? '💳' : next === 'shipped' ? '📦' : '✅'}</button>`).join('');
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td><strong>${o.customer?.name || '—'}</strong></td>
-                <td>$${fmt(o.total || 0)}${o.shippingCost ? '<br><small style="color:var(--text-secondary)">+ envío $' + fmt(o.shippingCost) + '</small>' : ''}</td>
-                <td>${(o.cart || []).reduce((s, i) => s + i.qty, 0)} items</td>
-                <td>${o.customer?.province || o.shippingProvince || '—'}</td>
-                <td style="font-size:.85rem;white-space:nowrap">${dateStr}</td>
-                <td><span style="display:inline-block;padding:.2rem .6rem;border-radius:20px;font-size:.8rem;background:${o.status === 'paid' ? 'rgba(46,213,115,.15)' : o.status === 'shipped' ? 'rgba(0,240,255,.15)' : o.status === 'delivered' ? 'rgba(46,213,115,.1)' : o.status === 'cancelled' ? 'rgba(255,71,87,.15)' : o.status === 'initiated' ? 'rgba(255,255,255,.05)' : 'rgba(255,193,7,.15)'};color:${o.status === 'paid' ? '#2ed573' : o.status === 'shipped' ? '#00f0ff' : o.status === 'delivered' ? '#2ed573' : o.status === 'cancelled' ? '#ff4757' : o.status === 'initiated' ? '#888' : '#ffc107'}">${statusLabels[o.status] || o.status}</span></td>
-                <td>
-                    <button class="action-btn view-order-btn" data-id="${id}" title="Ver detalle">👁️</button>
-                    ${(statusFlow[o.status] || []).map(next => `<button class="action-btn status-btn" data-id="${id}" data-next="${next}" title="Marcar como ${statusLabels[next]}">${next === 'cancelled' ? '❌' : next === 'paid' ? '💳' : next === 'shipped' ? '📦' : '✅'}</button>`).join('')}
+                <td data-label="Cliente"><strong>${escRevHtml(customerName)}</strong></td>
+                <td data-label="Total">$${fmt(o.total || 0)}${o.shippingCost ? '<br><small style="color:var(--text-secondary)">+ envío $' + fmt(o.shippingCost) + '</small>' : ''}</td>
+                <td data-label="Productos">${(o.cart || []).reduce((s, i) => s + (Number(i.qty) || 0), 0)} items</td>
+                <td data-label="Provincia">${escRevHtml(o.customer?.province || o.shippingProvince || '—')}</td>
+                <td data-label="Fecha" style="font-size:.85rem;white-space:nowrap">${dateStr}</td>
+                <td data-label="Estado"><span style="display:inline-block;padding:.2rem .6rem;border-radius:20px;font-size:.8rem;background:${statusBg};color:${statusColor}">${statusLabels[status] || escRevHtml(status)}</span></td>
+                <td data-label="Acciones">
+                    <button class="action-btn view-order-btn" data-id="${escRevHtml(id)}" title="Ver detalle">👁️</button>
+                    ${nextButtons}
+                    <button class="action-btn del-order-btn" data-id="${escRevHtml(id)}" title="Eliminar pedido" style="color:#ff4757">🗑️</button>
                 </td>`;
             tbody.appendChild(tr);
         });
@@ -1651,10 +1681,10 @@ async function loadOrders() {
             tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-secondary)">No se encontraron pedidos con estos filtros.</td></tr>';
         }
 
-        document.querySelectorAll('.view-order-btn').forEach(btn => {
+        tbody.querySelectorAll('.view-order-btn').forEach(btn => {
             btn.addEventListener('click', () => viewOrder(btn.dataset.id));
         });
-        document.querySelectorAll('.status-btn').forEach(btn => {
+        tbody.querySelectorAll('.status-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const id = btn.dataset.id;
                 const next = btn.dataset.next;
@@ -1662,14 +1692,49 @@ async function loadOrders() {
                 try {
                     await db.collection('orders').doc(id).update({ status: next, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
                     loadOrders();
-                } catch (e) { 
-                    console.error('Error updating order:', e); 
+                    loadStats();
+                } catch (e) {
+                    console.error('Error updating order:', e);
                     showFirebaseErrorAlert('actualizar el pedido', e);
                 }
             });
         });
+        tbody.querySelectorAll('.del-order-btn').forEach(btn => {
+            btn.addEventListener('click', () => confirmAndDeleteOrder(btn.dataset.id));
+        });
     } catch (e) {
         console.error('Error loading orders:', e);
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2rem;color:#ff4757">No se pudieron cargar los pedidos. Revisá la consola o los permisos de Firestore.</td></tr>';
+    }
+}
+
+function closeOrderModal() {
+    document.getElementById('orderModal')?.classList.remove('active');
+    document.body.style.overflow = '';
+}
+
+async function confirmAndDeleteOrder(id) {
+    if (!id) return false;
+    let label = '';
+    try {
+        const snap = await db.collection('orders').doc(id).get();
+        if (snap.exists) {
+            const o = snap.data() || {};
+            label = ` de ${o.customer?.name || 'este cliente'} ($${fmt(o.total || 0)})`;
+        }
+    } catch (e) { /* si falla la lectura mostramos igual el confirm */ }
+    if (!confirm(`¿Eliminar definitivamente el pedido${label}?\n\nEsta acción no se puede deshacer.`)) return false;
+    try {
+        await db.collection('orders').doc(id).delete();
+        closeOrderModal();
+        showToast('Pedido eliminado', 'success');
+        loadOrders();
+        loadStats();
+        return true;
+    } catch (e) {
+        console.error('Error deleting order:', e);
+        showFirebaseErrorAlert('eliminar el pedido', e);
+        return false;
     }
 }
 
@@ -1680,24 +1745,33 @@ async function viewOrder(id) {
         const o = doc.data();
         const date = o.createdAt ? (o.createdAt.toDate ? o.createdAt.toDate() : new Date(o.createdAt)).toLocaleString('es-AR') : '-';
         const content = document.getElementById('orderDetailContent');
+        const esc = (v) => escRevHtml(v == null ? '' : v);
         content.innerHTML = `
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1.5rem;background:var(--surface-color);padding:1rem;border-radius:10px">
-                <div><strong>Cliente:</strong> ${o.customer?.name || '—'}</div>
-                <div><strong>Email:</strong> ${o.customer?.email || '—'}</div>
-                <div><strong>Teléfono:</strong> ${o.customer?.phone || '—'}</div>
-                <div><strong>DNI:</strong> ${o.customer?.dni || '—'}</div>
-                <div><strong>Dirección:</strong> ${o.customer?.address || '—'}, ${o.customer?.city || '—'}, ${o.customer?.province || o.shippingProvince || '—'}</div>
-                <div><strong>CP:</strong> ${o.customer?.zip || '—'}</div>
-                <div><strong>Fecha:</strong> ${date}</div>
-                <div><strong>Estado:</strong> ${statusLabels[o.status] || o.status}</div>
-                ${o.paymentId ? `<div><strong>MP ID:</strong> ${o.paymentId}</div>` : ''}
+            <div class="order-detail-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1.5rem;background:var(--surface-color);padding:1rem;border-radius:10px">
+                <div><strong>Pedido:</strong> ${esc(id)}</div>
+                <div><strong>Cliente:</strong> ${esc(o.customer?.name || '—')}</div>
+                <div><strong>Email:</strong> ${esc(o.customer?.email || '—')}</div>
+                <div><strong>Teléfono:</strong> ${esc(o.customer?.phone || '—')}</div>
+                <div><strong>DNI:</strong> ${esc(o.customer?.dni || '—')}</div>
+                <div><strong>Dirección:</strong> ${esc(o.customer?.address || '—')}, ${esc(o.customer?.city || '—')}, ${esc(o.customer?.province || o.shippingProvince || '—')}</div>
+                <div><strong>CP:</strong> ${esc(o.customer?.zip || '—')}</div>
+                <div><strong>Fecha:</strong> ${esc(date)}</div>
+                <div><strong>Estado:</strong> ${statusLabels[o.status] || esc(o.status)}</div>
+                ${o.paymentId ? `<div><strong>MP ID:</strong> ${esc(o.paymentId)}</div>` : ''}
             </div>
-            <table class="admin-table" style="font-size:.85rem">
+            <div style="overflow-x:auto">
+            <table class="admin-table order-items-table" style="font-size:.85rem;width:100%">
                 <thead><tr><th>Producto</th><th>Cant.</th><th>Precio</th><th>Subtotal</th></tr></thead>
-                <tbody>${(o.cart || []).map(i => `<tr><td>${i.name}</td><td>${i.qty}</td><td>$${fmt(i.price || 0)}</td><td>$${fmt((i.price || 0) * i.qty)}</td></tr>`).join('')}</tbody>
+                <tbody>${(o.cart || []).map(i => `<tr><td>${esc(i.name)}</td><td>${Number(i.qty) || 0}</td><td>$${fmt(i.price || 0)}</td><td>$${fmt((i.price || 0) * (Number(i.qty) || 0))}</td></tr>`).join('')}</tbody>
             </table>
-            <div style="text-align:right;margin-top:1rem;font-size:1.2rem;font-weight:800;color:var(--accent-color)">Total: $${fmt(o.total || 0)}</div>
+            </div>
+            ${o.shippingCost ? `<div style="text-align:right;margin-top:.6rem;font-size:.9rem;color:var(--text-secondary)">Envío: $${fmt(o.shippingCost)}</div>` : ''}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-top:1rem">
+                <button type="button" id="deleteOrderFromModalBtn" class="magnetic-btn" style="background:rgba(255,71,87,.12);border:1px solid #ff4757;color:#ff4757;padding:.55rem .9rem;border-radius:8px;font-weight:600;cursor:pointer">🗑️ Borrar pedido</button>
+                <div style="font-size:1.2rem;font-weight:800;color:var(--accent-color)">Total: $${fmt(o.total || 0)}</div>
+            </div>
         `;
+        content.querySelector('#deleteOrderFromModalBtn')?.addEventListener('click', () => confirmAndDeleteOrder(id));
         document.getElementById('orderModal').classList.add('active');
         document.body.style.overflow = 'hidden';
     } catch (e) {
@@ -1705,15 +1779,9 @@ async function viewOrder(id) {
     }
 }
 
-document.getElementById('closeOrderModalBtn').addEventListener('click', () => {
-    document.getElementById('orderModal').classList.remove('active');
-    document.body.style.overflow = '';
-});
+document.getElementById('closeOrderModalBtn').addEventListener('click', closeOrderModal);
 document.getElementById('orderModal').addEventListener('click', (e) => {
-    if (e.target === document.getElementById('orderModal')) {
-        document.getElementById('orderModal').classList.remove('active');
-        document.body.style.overflow = '';
-    }
+    if (e.target === document.getElementById('orderModal')) closeOrderModal();
 });
 
 document.getElementById('orderStatusFilter').addEventListener('change', () => loadOrders());
@@ -1723,6 +1791,7 @@ document.getElementById('orderClientFilter')?.addEventListener('input', () => lo
 
 document.getElementById('reloadOrdersBtn').addEventListener('click', () => {
     loadOrders();
+    loadStats();
 });
 loadOrders();
 
@@ -2323,6 +2392,11 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
         // Refresh reviews tab when opened
         if (targetId === 'tab-reviews') {
             loadReviewsProductSelect();
+        }
+        // Refresh orders + stats when opened
+        if (targetId === 'tab-orders') {
+            if (typeof loadOrders === 'function') loadOrders();
+            if (typeof loadStats === 'function') loadStats();
         }
     });
 });

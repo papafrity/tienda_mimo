@@ -878,6 +878,125 @@ select option { background: #fff; color: #000; }
     .zoom-lens { display: none !important; }
 }
 
+/* ─── PEDIDOS EN CELULAR: tarjetas con etiquetas ─────────── */
+@media (max-width: 900px) {
+    .admin-table.orders-table {
+        display: block !important;
+        width: 100% !important;
+    }
+    .admin-table.orders-table thead {
+        display: none !important;
+    }
+    .admin-table.orders-table tbody {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 0.7rem !important;
+        width: 100% !important;
+    }
+    .admin-table.orders-table tr {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 0.4rem !important;
+        background: rgba(15, 17, 28, 0.95) !important;
+        border: 1px solid var(--surface-border) !important;
+        border-radius: 14px !important;
+        padding: 0.85rem !important;
+    }
+    .admin-table.orders-table td {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 0.75rem !important;
+        padding: 0 !important;
+        border: none !important;
+        text-align: right !important;
+        grid-column: auto !important;
+        grid-row: auto !important;
+        min-width: 0 !important;
+        font-size: 0.86rem !important;
+        font-weight: 500 !important;
+        color: #fff !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        line-height: 1.35 !important;
+    }
+    .admin-table.orders-table td::before {
+        content: attr(data-label);
+        color: var(--text-secondary);
+        font-size: 0.68rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        text-align: left;
+        flex-shrink: 0;
+    }
+    .admin-table.orders-table td[colspan] {
+        justify-content: center !important;
+        text-align: center !important;
+    }
+    .admin-table.orders-table td[colspan]::before {
+        content: none !important;
+    }
+    .admin-table.orders-table td:last-child {
+        justify-content: flex-start !important;
+        flex-wrap: wrap !important;
+        gap: 0.45rem !important;
+        border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+        padding-top: 0.55rem !important;
+        margin-top: 0.2rem !important;
+    }
+    .admin-table.orders-table td:last-child button {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        padding: 0.45rem 0.7rem !important;
+        font-size: 0.82rem !important;
+        border-radius: 8px !important;
+    }
+    .admin-table.orders-table td:last-child button.del-order-btn {
+        background: rgba(255, 71, 87, 0.1) !important;
+        border: 1px solid #ff4757 !important;
+        color: #ff4757 !important;
+    }
+    .admin-table.orders-table td:last-child button.del-order-btn::after {
+        content: " Borrar";
+    }
+    .admin-table.order-items-table {
+        display: table !important;
+        width: 100% !important;
+    }
+    .admin-table.order-items-table thead {
+        display: table-header-group !important;
+    }
+    .admin-table.order-items-table tbody {
+        display: table-row-group !important;
+    }
+    .admin-table.order-items-table tr {
+        display: table-row !important;
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        padding: 0 !important;
+    }
+    .admin-table.order-items-table td:nth-child(n) {
+        display: table-cell !important;
+        padding: 0.4rem 0.3rem !important;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+        text-align: left !important;
+        font-size: 0.82rem !important;
+        font-weight: 400 !important;
+        color: #fff !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+    }
+    .order-detail-grid {
+        grid-template-columns: 1fr !important;
+        gap: 0.55rem !important;
+    }
+}
+
 /* ─── REVIEWS VISUAL PICKER & SEARCH ────────────────────── */
 .reviews-toolbar {
     flex-direction: column;
