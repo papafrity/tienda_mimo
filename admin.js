@@ -131,6 +131,42 @@ function fmt(n) {
     });
 }
 
+// ─── TOAST NOTIFICATIONS (admin.html no carga script.js) ──
+function showToast(message, type = 'info', duration = 3500) {
+    let container = document.getElementById('toastContainer');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'toastContainer';
+        container.className = 'toast-container';
+        document.body.appendChild(container);
+    }
+    const icons = { success: '✅', error: '❌', info: 'ℹ️', warning: '⚠️' };
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    const icon = document.createElement('span');
+    icon.className = 'toast-icon';
+    icon.textContent = icons[type] || icons.info;
+    const text = document.createElement('span');
+    text.className = 'toast-text';
+    text.textContent = message;
+    const close = document.createElement('button');
+    close.className = 'toast-close';
+    close.innerHTML = '&times;';
+    close.addEventListener('click', () => {
+        toast.classList.add('removing');
+        setTimeout(() => toast.remove(), 300);
+    });
+    toast.append(icon, text, close);
+    container.appendChild(toast);
+    setTimeout(() => {
+        if (toast.parentElement) {
+            toast.classList.add('removing');
+            setTimeout(() => toast.remove(), 300);
+        }
+    }, duration);
+}
+window.showToast = showToast;
+
 function renderStarsHtml(rating) {
     const r = Math.round((rating || 0) * 2) / 2;
     let html = '';
