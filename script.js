@@ -2191,7 +2191,7 @@ window.getInstallmentsHtml = function(price) {
             searchResults.innerHTML = '';
 
             if (query.length < 2) {
-                searchResults.innerHTML = '<div class="search-no-results">Escribíe al menos 2 caracteres...</div>';
+                searchResults.innerHTML = '<div class="search-no-results">Escribí al menos 2 caracteres...</div>';
                 return;
             }
 
