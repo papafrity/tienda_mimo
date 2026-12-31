@@ -1,6 +1,8 @@
 const firebaseConfig = {
   apiKey: "AIzaSyCilME1Fv3Sjb6YBIBSZT3zZshCedEL9LM",
-  authDomain: "tienda-mimo.firebaseapp.com",
+  authDomain: (typeof location !== "undefined" && location.hostname === "tienda-mimo.vercel.app")
+    ? "tienda-mimo.vercel.app"
+    : "tienda-mimo.firebaseapp.com",
   projectId: "tienda-mimo",
   storageBucket: "tienda-mimo.firebasestorage.app",
   messagingSenderId: "451218117227",
