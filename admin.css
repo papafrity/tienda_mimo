@@ -502,7 +502,7 @@ select option { background: #fff; color: #000; }
 @media (max-width: 900px) {
     /* ── Reset the grid to single column ── */
     .dashboard {
-        grid-template-columns: 1fr !important;
+        grid-template-columns: minmax(0, 1fr) !important;
         grid-template-rows: auto auto 1fr !important;
         grid-template-areas: 
             "header"
@@ -510,6 +510,13 @@ select option { background: #fff; color: #000; }
             "content" !important;
         height: auto !important;
         min-height: 100vh !important;
+    }
+    .admin-header,
+    .admin-tabs,
+    .tab-content {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
     }
 
     .dashboard.menu-collapsed {
@@ -869,6 +876,9 @@ select option { background: #fff; color: #000; }
         display: flex !important;
         align-items: center !important;
         justify-content: space-between !important;
+        align-self: stretch !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
         gap: 0.75rem !important;
         padding: 0 !important;
         border: none !important;
@@ -887,7 +897,7 @@ select option { background: #fff; color: #000; }
         line-height: 1.35 !important;
     }
     .admin-table.orders-table td::before {
-        content: attr(data-label);
+        content: attr(data-label) !important;
         color: var(--text-secondary);
         font-size: 0.68rem;
         font-weight: 700;
