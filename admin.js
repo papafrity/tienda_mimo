@@ -2358,6 +2358,51 @@ function normalizeRevText(text) {
         .trim();
 }
 
+// Sinónimos de búsqueda (claves y valores ya normalizados, sin acentos).
+// Permite que "lavadora" encuentre productos cargados como "LAVARROPAS", etc.
+const REVIEWS_SEARCH_SYNONYMS = {
+    lavadora: ['lavarropa', 'lavarropas'],
+    lavarropa: ['lavadora'],
+    lavarropas: ['lavadora'],
+    secadora: ['secarropa', 'secarropas'],
+    secarropa: ['secadora'],
+    secarropas: ['secadora'],
+    laptop: ['notebook', 'computadora'],
+    notebook: ['laptop', 'computadora'],
+    computadora: ['notebook', 'laptop', 'pc'],
+    television: ['tv', 'televisor', 'televisores'],
+    televisor: ['tv', 'television', 'televisores'],
+    tv: ['television', 'televisor', 'televisores'],
+    telefono: ['celular', 'celulares'],
+    celular: ['telefono', 'celulares'],
+    altavoz: ['parlante', 'parlantes'],
+    parlante: ['altavoz', 'parlantes'],
+    heladera: ['refrigerador', 'frigorifico'],
+    refrigerador: ['heladera', 'frigorifico'],
+    frigorifico: ['heladera', 'refrigerador'],
+    calefactor: ['estufa', 'caloventor', 'convector', 'calefaccion'],
+    estufa: ['calefactor'],
+    caloventor: ['calefactor', 'convector'],
+    convector: ['calefactor', 'caloventor']
+};
+
+function getReviewsSearchVariants(term) {
+    const variants = new Set([term]);
+    const bases = [term];
+    if (term.length > 3 && term.endsWith('es')) bases.push(term.slice(0, -2));
+    if (term.length > 2 && term.endsWith('s')) bases.push(term.slice(0, -1));
+    bases.forEach(base => {
+        const syns = REVIEWS_SEARCH_SYNONYMS[base];
+        if (syns) syns.forEach(s => variants.add(s));
+    });
+    return Array.from(variants);
+}
+
+function reviewsProductMatchesTerms(product, terms) {
+    const haystack = normalizeRevText(`${product.name || ''} ${product.category || ''}`);
+    return terms.every(t => getReviewsSearchVariants(t).some(v => haystack.includes(v)));
+}
+
 function getRevProductImg(p) {
     const raw = (p && (p.image || (Array.isArray(p.images) ? p.images[0] : ''))) || '';
     if (!raw || isLocalFilePath(raw)) {
@@ -2426,10 +2471,7 @@ function renderReviewsProductDropdown(query = '') {
     const qNorm = normalizeRevText(query);
     const terms = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
     const filtered = terms.length
-        ? reviewsProductsCache.filter(p => {
-            const haystack = normalizeRevText(`${p.name || ''} ${p.category || ''}`);
-            return terms.every(t => haystack.includes(t));
-        })
+        ? reviewsProductsCache.filter(p => reviewsProductMatchesTerms(p, terms))
         : reviewsProductsCache;
 
     listEl.innerHTML = '';
