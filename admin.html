@@ -343,22 +343,30 @@
         <!-- TAB CONTENT: REVIEWS -->
         <div id="tab-reviews" class="tab-content hidden">
             <div class="admin-main" style="margin-top:0;padding-top:0;padding-left:0;padding-right:0;">
-                <div class="toolbar">
+                <div class="toolbar reviews-toolbar">
                     <h3>⭐ Reseñas de Clientes</h3>
-                    <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
-                        <select id="adminReviewsProductSelect" style="padding:.5rem 1rem;background:var(--surface-color);border:1px solid var(--surface-border);border-radius:8px;color:#fff;font-family:'Outfit',sans-serif;font-size:.85rem;min-width:250px">
-                            <option value="">Seleccioná un producto...</option>
-                        </select>
-                        <select id="adminReviewsSortSelect" style="padding:.5rem 1rem;background:var(--surface-color);border:1px solid var(--surface-border);border-radius:8px;color:#fff;font-family:'Outfit',sans-serif;font-size:.85rem;">
+                    <div class="reviews-toolbar-controls">
+                        <input type="hidden" id="adminReviewsProductSelect" value="">
+                        <div class="reviews-picker" id="reviewsProductPicker">
+                            <div class="reviews-search-wrap">
+                                <span class="reviews-search-icon" aria-hidden="true">🔍</span>
+                                <input type="text" id="adminReviewsProductSearch" placeholder="Buscar producto por palabra..." autocomplete="off">
+                                <button type="button" id="adminReviewsSearchClear" class="reviews-search-clear hidden" title="Limpiar búsqueda" aria-label="Limpiar búsqueda">&times;</button>
+                                <button type="button" id="adminReviewsPickerToggle" class="reviews-picker-toggle" title="Ver lista de productos" aria-label="Ver lista de productos">▾</button>
+                            </div>
+                            <div id="adminReviewsProductList" class="reviews-product-dropdown hidden"></div>
+                        </div>
+                        <select id="adminReviewsSortSelect" class="reviews-sort-select">
                             <option value="desc">Más nuevas a más viejas</option>
                             <option value="asc">Más viejas a más nuevas</option>
                         </select>
-                        <button id="adminReviewsRefreshBtn" class="magnetic-btn" style="background:transparent;border:1px solid var(--surface-border);color:var(--text-secondary);padding:.5rem 1rem;font-size:.85rem">🔄 Recargar</button>
-                        <button id="adminRecalcAllBtn" class="magnetic-btn" style="background:transparent;border:1px solid #ffd700;color:#ffd700;padding:.5rem 1rem;font-size:.85rem">♻️ Recalcular todos</button>
+                        <button id="adminReviewsRefreshBtn" class="magnetic-btn reviews-action-btn">🔄 Recargar</button>
+                        <button id="adminRecalcAllBtn" class="magnetic-btn reviews-action-btn recalc">♻️ Recalcular todos</button>
                     </div>
+                    <div id="adminReviewsSelectedBar" class="reviews-selected-bar hidden"></div>
                 </div>
                 <div id="adminReviewsTabList" style="padding:0 1rem 1rem;display:flex;flex-direction:column;gap:.6rem">
-                    <p style="color:var(--text-secondary);text-align:center;padding:2rem">Seleccioná un producto para ver sus reseñas.</p>
+                    <p style="color:var(--text-secondary);text-align:center;padding:2rem">Cargando reseñas...</p>
                 </div>
             </div>
         </div>

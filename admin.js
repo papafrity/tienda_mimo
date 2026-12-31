@@ -422,6 +422,7 @@ function renderAdminProducts() {
                 </span>
             </td>
             <td>
+                <a class="action-btn action-link-btn" href="index.html?p=${encodeURIComponent(p.id)}" target="_blank" rel="noopener" title="Ver en tienda">↗</a>
                 <button class="action-btn edit-btn" data-id="${p.id}" title="Editar">✏️</button>
                 <button class="action-btn del del-btn" data-id="${p.id}" title="Borrar">🗑️</button>
             </td>
@@ -846,6 +847,9 @@ form.addEventListener('submit', async (e) => {
             await db.collection("products").doc(id).update(productData);
         } else {
             await db.collection("products").add(productData);
+        }
+        if (typeof loadReviewsProductSelect === 'function') {
+            loadReviewsProductSelect();
         }
         if (seqActive()) {
             selectedIds.delete(id);
@@ -2334,25 +2338,180 @@ window.addEventListener('resize', () => {
 });
 
 // ─── ADMIN REVIEWS TAB ───────────────────────────────────
+let reviewsProductsCache = [];
+let reviewsProductsLoaded = false;
+
+function escRevHtml(unsafe) {
+    return (unsafe || '').toString()
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+function normalizeRevText(text) {
+    return String(text || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+}
+
+function getRevProductImg(p) {
+    const raw = (p && (p.image || (Array.isArray(p.images) ? p.images[0] : ''))) || '';
+    if (!raw || isLocalFilePath(raw)) {
+        return 'https://placehold.co/100x100/1a1a2e/00f0ff?text=Mimo!';
+    }
+    return raw;
+}
+
+function getStoreProductUrl(prodId) {
+    return `index.html?p=${encodeURIComponent(prodId)}`;
+}
+
+function openReviewsDropdown() {
+    const listEl = document.getElementById('adminReviewsProductList');
+    if (!listEl) return;
+    renderReviewsProductDropdown(document.getElementById('adminReviewsProductSearch')?.value || '');
+    listEl.classList.remove('hidden');
+}
+
+function closeReviewsDropdown() {
+    const listEl = document.getElementById('adminReviewsProductList');
+    if (listEl) listEl.classList.add('hidden');
+}
+
+function updateReviewsSelectedBar(prodId) {
+    const bar = document.getElementById('adminReviewsSelectedBar');
+    if (!bar) return;
+    if (!prodId || prodId === 'all') {
+        bar.classList.add('hidden');
+        bar.innerHTML = '';
+        return;
+    }
+    const p = reviewsProductsCache.find(x => x.id === prodId);
+    if (!p) {
+        bar.classList.add('hidden');
+        bar.innerHTML = '';
+        return;
+    }
+    const imgUrl = getRevProductImg(p);
+    const storeUrl = getStoreProductUrl(p.id);
+    bar.innerHTML = `
+        <img src="${escRevHtml(imgUrl)}" alt="${escRevHtml(p.name)}" onerror="this.src='https://placehold.co/100x100/1a1a2e/00f0ff?text=Mimo!'">
+        <div class="reviews-selected-meta">
+            <strong>${escRevHtml(p.name)}</strong>
+            <span>${escRevHtml(p.category || 'General')} • ${p.reviewCount || 0}⭐</span>
+        </div>
+        <a href="${storeUrl}" target="_blank" rel="noopener" class="reviews-store-link" title="Abrir producto en la tienda">Ver en tienda ↗</a>
+        <button type="button" id="adminReviewsClearSelected" class="reviews-selected-clear">Ver todos</button>
+    `;
+    bar.classList.remove('hidden');
+    bar.querySelector('#adminReviewsClearSelected')?.addEventListener('click', () => {
+        selectReviewProduct('');
+    });
+}
+
+function renderReviewsProductDropdown(query = '') {
+    const listEl = document.getElementById('adminReviewsProductList');
+    const selectedId = document.getElementById('adminReviewsProductSelect')?.value || '';
+    if (!listEl) return;
+
+    if (!reviewsProductsLoaded) {
+        listEl.innerHTML = '<div class="reviews-picker-empty">Cargando productos...</div>';
+        return;
+    }
+
+    const qNorm = normalizeRevText(query);
+    const terms = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
+    const filtered = terms.length
+        ? reviewsProductsCache.filter(p => {
+            const haystack = normalizeRevText(`${p.name || ''} ${p.category || ''}`);
+            return terms.every(t => haystack.includes(t));
+        })
+        : reviewsProductsCache;
+
+    listEl.innerHTML = '';
+
+    // Opción "Todos los productos" cuando no hay filtro activo
+    if (!terms.length) {
+        const allItem = document.createElement('div');
+        allItem.className = `reviews-picker-item${!selectedId ? ' selected' : ''}`;
+        allItem.innerHTML = `
+            <div class="reviews-picker-all-icon">📋</div>
+            <div class="reviews-picker-info">
+                <span class="reviews-picker-name">Todos los productos</span>
+                <span class="reviews-picker-meta">${reviewsProductsCache.length} producto(s) en catálogo</span>
+            </div>
+        `;
+        allItem.addEventListener('click', () => selectReviewProduct(''));
+        listEl.appendChild(allItem);
+    }
+
+    if (filtered.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'reviews-picker-empty';
+        empty.textContent = 'No se encontraron productos con esa búsqueda.';
+        listEl.appendChild(empty);
+        return;
+    }
+
+    filtered.forEach(p => {
+        const item = document.createElement('div');
+        item.className = `reviews-picker-item${selectedId === p.id ? ' selected' : ''}`;
+        const imgUrl = getRevProductImg(p);
+        const storeUrl = getStoreProductUrl(p.id);
+        item.innerHTML = `
+            <img class="reviews-picker-thumb" src="${escRevHtml(imgUrl)}" alt="${escRevHtml(p.name)}" loading="lazy" onerror="this.src='https://placehold.co/100x100/1a1a2e/00f0ff?text=Mimo!'">
+            <div class="reviews-picker-info">
+                <span class="reviews-picker-name">${escRevHtml(p.name)}</span>
+                <span class="reviews-picker-meta">${escRevHtml(p.category || 'General')} • ${p.reviewCount || 0}⭐</span>
+            </div>
+            <a class="reviews-store-link" href="${storeUrl}" target="_blank" rel="noopener" title="Abrir en la tienda">Ver ↗</a>
+        `;
+        item.querySelector('a.reviews-store-link')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
+        item.addEventListener('click', () => selectReviewProduct(p.id));
+        listEl.appendChild(item);
+    });
+}
+
+function selectReviewProduct(prodId) {
+    const hiddenInput = document.getElementById('adminReviewsProductSelect');
+    const searchInput = document.getElementById('adminReviewsProductSearch');
+    const clearBtn = document.getElementById('adminReviewsSearchClear');
+    if (hiddenInput) hiddenInput.value = prodId || '';
+    if (searchInput) searchInput.value = '';
+    if (clearBtn) clearBtn.classList.add('hidden');
+    updateReviewsSelectedBar(prodId);
+    closeReviewsDropdown();
+    renderReviewsTab(prodId || 'all');
+}
+
 async function loadReviewsProductSelect() {
-    const select = document.getElementById('adminReviewsProductSelect');
-    if (!select) return;
-    const selectedVal = select.value;
-    select.innerHTML = '<option value="">Cargando productos...</option>';
+    const hiddenInput = document.getElementById('adminReviewsProductSelect');
+    const selectedVal = hiddenInput?.value || '';
     try {
         const snap = await db.collection("products").orderBy("name").get();
-        select.innerHTML = '<option value="">Todos los productos</option>';
+        reviewsProductsCache = [];
         snap.forEach(doc => {
-            const p = doc.data();
-            const opt = document.createElement('option');
-            opt.value = doc.id;
-            opt.textContent = `${p.name} (${p.reviewCount || 0}⭐)`;
-            select.appendChild(opt);
+            reviewsProductsCache.push({ id: doc.id, ...doc.data() });
         });
-        if (selectedVal) select.value = selectedVal;
-    } catch(e) {
+        reviewsProductsLoaded = true;
+        if (selectedVal && !reviewsProductsCache.some(p => p.id === selectedVal)) {
+            if (hiddenInput) hiddenInput.value = '';
+        }
+        updateReviewsSelectedBar(hiddenInput?.value || '');
+        const listEl = document.getElementById('adminReviewsProductList');
+        if (listEl && !listEl.classList.contains('hidden')) {
+            renderReviewsProductDropdown(document.getElementById('adminReviewsProductSearch')?.value || '');
+        }
+    } catch (e) {
         console.error(e);
-        select.innerHTML = '<option value="">Error al cargar productos</option>';
+        const listEl = document.getElementById('adminReviewsProductList');
+        if (listEl) listEl.innerHTML = '<div class="reviews-picker-empty">Error al cargar productos</div>';
     }
 }
 
@@ -2364,31 +2523,41 @@ async function renderReviewsTab(prodId = 'all') {
     try {
         let allReviews = [];
         let prodName = 'Todos los Productos';
-        
+        let selectedProd = null;
+
         if (prodId === 'all' || !prodId) {
             const prods = await db.collection("products").get();
+            const cached = [];
             const promises = [];
             prods.forEach(doc => {
                 const p = doc.data();
                 const pId = doc.id;
+                const pImg = getRevProductImg(p);
+                cached.push({ id: pId, ...p });
                 promises.push(
                     db.collection("products").doc(pId).collection("reviews").get().then(snap => {
                         snap.forEach(rDoc => {
-                            allReviews.push({ id: rDoc.id, prodId: pId, prodName: p.name, ...rDoc.data() });
+                            allReviews.push({ id: rDoc.id, prodId: pId, prodName: p.name, prodImg: pImg, ...rDoc.data() });
                         });
                     })
                 );
             });
+            cached.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+            reviewsProductsCache = cached;
+            reviewsProductsLoaded = true;
             await Promise.all(promises);
         } else {
             const prodDoc = await db.collection("products").doc(prodId).get();
-            prodName = prodDoc.exists ? prodDoc.data().name : 'Producto';
+            const pData = prodDoc.exists ? prodDoc.data() : {};
+            prodName = prodDoc.exists ? pData.name : 'Producto';
+            const pImg = getRevProductImg(pData);
+            selectedProd = { id: prodId, name: prodName, img: pImg };
             const snap = await db.collection("products").doc(prodId).collection("reviews").get();
             snap.forEach(doc => {
-                allReviews.push({ id: doc.id, prodId: prodId, prodName: prodName, ...doc.data() });
+                allReviews.push({ id: doc.id, prodId: prodId, prodName: prodName, prodImg: pImg, ...doc.data() });
             });
         }
-        
+
         const sortOrder = document.getElementById("adminReviewsSortSelect") ? document.getElementById("adminReviewsSortSelect").value : "desc";
         allReviews.sort((a, b) => {
             const tA = a.date?.toDate ? a.date.toDate().getTime() : 0;
@@ -2398,35 +2567,50 @@ async function renderReviewsTab(prodId = 'all') {
 
         container.innerHTML = '';
         if (allReviews.length === 0) {
-            container.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:2rem;font-size:.9rem">Aún no hay reseñas.</p>';
+            const emptyHtml = selectedProd
+                ? `<div style="text-align:center;padding:2rem;color:var(--text-secondary);font-size:.9rem">
+                        <p style="margin:0 0 .8rem">Aún no hay reseñas para <strong>${escRevHtml(selectedProd.name)}</strong>.</p>
+                        <a href="${getStoreProductUrl(selectedProd.id)}" target="_blank" rel="noopener" class="reviews-store-link">Ver producto en la tienda ↗</a>
+                   </div>`
+                : '<p style="color:var(--text-secondary);text-align:center;padding:2rem;font-size:.9rem">Aún no hay reseñas.</p>';
+            container.innerHTML = emptyHtml;
             return;
         }
 
         const header = document.createElement('div');
-        header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:.5rem 0';
+        header.className = 'reviews-header-bar';
         header.innerHTML = `
-            <span style="color:var(--text-primary);font-weight:600;font-size:.95rem">${prodName} — <span style="color:var(--text-secondary);font-weight:400">${allReviews.length} reseña(s)</span></span>
-            ${prodId !== 'all' && prodId ? `<button class="recalc-rating-btn magnetic-btn" data-prod="${prodId}" style="background:transparent;border:1px solid var(--accent-color);color:var(--accent-color);padding:.4rem .8rem;border-radius:8px;font-size:.8rem;cursor:pointer">🔄 Recalcular rating</button>` : ''}
+            <span style="color:var(--text-primary);font-weight:600;font-size:.95rem">${escRevHtml(prodName)} — <span style="color:var(--text-secondary);font-weight:400">${allReviews.length} reseña(s)</span></span>
+            ${selectedProd ? `
+                <div class="reviews-header-actions">
+                    <a href="${getStoreProductUrl(selectedProd.id)}" target="_blank" rel="noopener" class="reviews-store-link">Ver en tienda ↗</a>
+                    <button class="recalc-rating-btn magnetic-btn" data-prod="${selectedProd.id}" style="background:transparent;border:1px solid var(--accent-color);color:var(--accent-color);padding:.35rem .75rem;border-radius:8px;font-size:.78rem;cursor:pointer">🔄 Recalcular rating</button>
+                </div>
+            ` : ''}
         `;
         container.appendChild(header);
 
         allReviews.forEach(r => {
             const dateStr = r.date?.toDate?.() ? r.date.toDate().toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+            const storeUrl = getStoreProductUrl(r.prodId);
             const card = document.createElement('div');
-            card.style.cssText = 'background:rgba(255,255,255,.02);border:1px solid var(--surface-border);border-radius:10px;padding:.8rem 1rem';
+            card.className = 'reviews-card';
             card.innerHTML = `
-                <div style="display:flex;justify-content:space-between;align-items:flex-start">
-                    <div style="flex:1">
-                        <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.3rem">
-                            <strong style="color:var(--text-primary);font-size:.9rem">${r.userName || 'Anónimo'}</strong>
-                            <span style="color:var(--text-secondary);font-size:.75rem">${dateStr}</span>
-                            <span style="font-size:.75rem;color:var(--text-secondary)">(En: ${r.prodName})</span>
-                        </div>
-                        <div style="margin-bottom:.3rem">${renderStarsHtml(r.rating || 0)}</div>
-                        ${r.comment ? `<p style="color:var(--text-secondary);font-size:.85rem;line-height:1.4;margin:0">${r.comment}</p>` : ''}
+                <a href="${storeUrl}" target="_blank" rel="noopener" class="reviews-card-thumb-link" title="Ver ${escRevHtml(r.prodName)} en la tienda">
+                    <img class="reviews-card-thumb" src="${escRevHtml(r.prodImg || 'https://placehold.co/100x100/1a1a2e/00f0ff?text=Mimo!')}" alt="${escRevHtml(r.prodName)}" loading="lazy" onerror="this.src='https://placehold.co/100x100/1a1a2e/00f0ff?text=Mimo!'">
+                </a>
+                <div style="flex:1;min-width:0">
+                    <div style="display:flex;align-items:center;gap:.45rem;margin-bottom:.28rem;flex-wrap:wrap">
+                        <strong style="color:var(--text-primary);font-size:.9rem">${escRevHtml(r.userName || 'Anónimo')}</strong>
+                        <span style="color:var(--text-secondary);font-size:.75rem">${escRevHtml(dateStr)}</span>
                     </div>
-                    <button class="del-review-tab-btn" data-id="${r.id}" data-prod="${r.prodId}" style="background:none;border:none;color:#ff4757;cursor:pointer;font-size:1.2rem;padding:.2rem .4rem;flex-shrink:0" title="Eliminar reseña">&times;</button>
+                    <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.35rem;flex-wrap:wrap">
+                        <a href="${storeUrl}" target="_blank" rel="noopener" class="reviews-card-prod-link" title="Abrir producto en la tienda">${escRevHtml(r.prodName)} ↗</a>
+                    </div>
+                    <div style="margin-bottom:.3rem">${renderStarsHtml(r.rating || 0)}</div>
+                    ${r.comment ? `<p style="color:var(--text-secondary);font-size:.85rem;line-height:1.4;margin:0;overflow-wrap:anywhere">${escRevHtml(r.comment)}</p>` : ''}
                 </div>
+                <button class="del-review-tab-btn" data-id="${r.id}" data-prod="${r.prodId}" style="background:none;border:none;color:#ff4757;cursor:pointer;font-size:1.2rem;padding:.1rem .35rem;flex-shrink:0" title="Eliminar reseña">&times;</button>
             `;
             container.appendChild(card);
         });
@@ -2437,15 +2621,15 @@ async function renderReviewsTab(prodId = 'all') {
                 if (!confirm('¿Eliminar esta reseña definitivamente?')) return;
                 try {
                     await db.collection("products").doc(btn.dataset.prod).collection("reviews").doc(btn.dataset.id).delete();
-                    // Recalculate product rating after deletion
                     const snap2 = await db.collection("products").doc(btn.dataset.prod).collection("reviews").get();
                     let total = 0, count = 0;
                     snap2.forEach(d => { total += d.data().rating || 0; count++; });
                     const avg = count > 0 ? total / count : 0;
-                    try { await db.collection("products").doc(btn.dataset.prod).update({ rating: avg, reviewCount: count }); } catch(e) {}
+                    try { await db.collection("products").doc(btn.dataset.prod).update({ rating: avg, reviewCount: count }); } catch (e) {}
+                    loadReviewsProductSelect();
                     renderReviewsTab(prodId);
                     showToast('Reseña eliminada', 'success');
-                } catch(e) {
+                } catch (e) {
                     console.error(e);
                     showToast('Error al eliminar reseña', 'error');
                 }
@@ -2462,8 +2646,9 @@ async function renderReviewsTab(prodId = 'all') {
                     snap2.forEach(d => { total += d.data().rating || 0; count++; });
                     const avg = count > 0 ? total / count : 0;
                     await db.collection("products").doc(prodId).update({ rating: avg, reviewCount: count });
+                    loadReviewsProductSelect();
                     showToast(`Rating recalculado: ${avg.toFixed(1)}⭐ (${count} reseñas)`, 'success');
-                } catch(e) {
+                } catch (e) {
                     console.error(e);
                     showToast('Error al recalcular', 'error');
                 }
@@ -2475,22 +2660,63 @@ async function renderReviewsTab(prodId = 'all') {
     }
 }
 
-document.getElementById('adminReviewsProductSelect')?.addEventListener('change', function() {
-    renderReviewsTab(this.value || 'all');
+// Eventos del buscador visual de productos en Reseñas
+const reviewsSearchInput = document.getElementById('adminReviewsProductSearch');
+const reviewsSearchClear = document.getElementById('adminReviewsSearchClear');
+const reviewsPickerToggle = document.getElementById('adminReviewsPickerToggle');
+const reviewsPickerWrap = document.getElementById('reviewsProductPicker');
+
+reviewsSearchInput?.addEventListener('focus', () => {
+    openReviewsDropdown();
+});
+
+reviewsSearchInput?.addEventListener('input', () => {
+    const val = reviewsSearchInput.value;
+    if (reviewsSearchClear) reviewsSearchClear.classList.toggle('hidden', !val);
+    openReviewsDropdown();
+});
+
+reviewsSearchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeReviewsDropdown();
+});
+
+reviewsSearchClear?.addEventListener('click', () => {
+    if (reviewsSearchInput) {
+        reviewsSearchInput.value = '';
+        reviewsSearchInput.focus();
+    }
+    reviewsSearchClear.classList.add('hidden');
+    openReviewsDropdown();
+});
+
+reviewsPickerToggle?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const listEl = document.getElementById('adminReviewsProductList');
+    if (listEl?.classList.contains('hidden')) {
+        openReviewsDropdown();
+    } else {
+        closeReviewsDropdown();
+    }
+});
+
+document.addEventListener('click', (e) => {
+    if (reviewsPickerWrap && !reviewsPickerWrap.contains(e.target)) {
+        closeReviewsDropdown();
+    }
 });
 
 document.getElementById('adminReviewsSortSelect')?.addEventListener('change', () => {
-        const prodId = document.getElementById('adminReviewsProductSelect').value || 'all';
-        renderReviewsTab(prodId);
-    });
-    document.getElementById('adminReviewsRefreshBtn')?.addEventListener('click', () => {
-    const select = document.getElementById('adminReviewsProductSelect');
-    const prodId = select?.value || 'all';
+    const prodId = document.getElementById('adminReviewsProductSelect')?.value || 'all';
+    renderReviewsTab(prodId);
+});
+
+document.getElementById('adminReviewsRefreshBtn')?.addEventListener('click', () => {
+    const prodId = document.getElementById('adminReviewsProductSelect')?.value || 'all';
     loadReviewsProductSelect();
     renderReviewsTab(prodId);
 });
 
-// Added Initial load for Reviews tab
+// Initial load when clicking Reviews tab
 document.querySelector('.tab-btn[data-tab="tab-reviews"]')?.addEventListener('click', () => {
     renderReviewsTab(document.getElementById('adminReviewsProductSelect')?.value || 'all');
 });
@@ -2512,10 +2738,10 @@ document.getElementById('adminRecalcAllBtn')?.addEventListener('click', async ()
             updated++;
         }
         showToast(`✅ ${updated} productos actualizados con su rating real`, 'success');
-        const select = document.getElementById('adminReviewsProductSelect');
-        if (select?.value) renderReviewsTab(select.value);
+        const hiddenInput = document.getElementById('adminReviewsProductSelect');
+        if (hiddenInput?.value) renderReviewsTab(hiddenInput.value);
         loadReviewsProductSelect();
-    } catch(e) {
+    } catch (e) {
         console.error(e);
         showToast('Error al recalcular', 'error');
     }
