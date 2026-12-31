@@ -3370,7 +3370,7 @@ document.head.appendChild(st);
         
         if (isTyping) {
             msgDiv.id = 'chatbotTypingIndicator';
-            msgDiv.textContent = 'Escribíiendo...';
+            msgDiv.textContent = 'Escribiendo...';
         } else {
             // Formateo básico de markdown (negritas y listas)
             let formatted = text

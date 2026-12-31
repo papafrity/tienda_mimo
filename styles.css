@@ -2097,7 +2097,12 @@ html, body {
     border-radius: 24px !important;
     width: min(880px, 94vw) !important;
     max-height: 88vh !important;
+    max-height: 88dvh !important;
+    overflow-x: hidden !important;
     overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    box-sizing: border-box !important;
     margin: auto !important;
     position: relative !important;
     box-shadow: 0 0 50px rgba(0, 240, 255, 0.12), 0 25px 60px rgba(0, 0, 0, 0.85) !important;
@@ -2126,18 +2131,34 @@ html, body {
 
 @media (max-width: 768px) {
     #productModal.modal-overlay {
-        padding: 0.75rem !important;
+        height: 100vh !important;
+        height: 100dvh !important;
+        padding: 0.75rem max(0.75rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left)) !important;
+        overflow: hidden !important;
     }
     #productModal .modal-content {
-        width: 96vw !important;
-        max-height: 92vh !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        max-height: calc(100vh - 1.5rem) !important;
+        max-height: calc(100dvh - 1.5rem - env(safe-area-inset-bottom)) !important;
         border-radius: 20px !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        padding-bottom: max(0.5rem, env(safe-area-inset-bottom)) !important;
     }
     .modal-body {
         display: flex !important;
         flex-direction: column !important;
         gap: 1.2rem !important;
         padding: 1.2rem !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+    }
+    .modal-details,
+    .modal-gallery {
+        width: 100% !important;
+        min-width: 0 !important;
+        box-sizing: border-box !important;
     }
     .modal-main-image {
         max-height: 240px !important;
@@ -2146,6 +2167,29 @@ html, body {
     }
     .modal-details h2 {
         font-size: 1.35rem !important;
+    }
+    .modal-reviews-section {
+        padding: 0 1.2rem 1.5rem !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+    }
+    .reviews-header {
+        align-items: flex-start !important;
+        gap: 0.75rem !important;
+    }
+    .reviews-list {
+        max-height: none !important;
+        overflow-y: visible !important;
+        padding-right: 0 !important;
+    }
+    .review-card {
+        width: 100% !important;
+        box-sizing: border-box !important;
+        overflow-wrap: anywhere;
+    }
+    .review-card-header {
+        flex-wrap: wrap !important;
+        gap: 0.25rem 0.6rem !important;
     }
     .modal-nav {
         display: none !important; /* Hide left/right arrows on mobile to keep view clean */
