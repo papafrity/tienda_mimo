@@ -1059,6 +1059,7 @@ body{padding-bottom:70px}
 .chatbot-msg.bot{align-self:flex-start;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);color:rgba(255,255,255,.92);border-bottom-left-radius:4px}
 .chatbot-msg.user{align-self:flex-end;background:linear-gradient(135deg,#00f0ff,#7928ca);color:#fff;font-weight:500;border-bottom-right-radius:4px;box-shadow:0 4px 16px rgba(0,240,255,.25)}
 .chatbot-msg.typing{align-self:flex-start;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);color:rgba(255,255,255,.5);font-style:italic}
+.chatbot-msg.bot a{color:#00f0ff;text-decoration:underline;font-weight:600}
 
 .chatbot-suggestions{padding:.5rem 1rem;display:flex;gap:.4rem;overflow-x:auto;scrollbar-width:none;border-top:1px solid rgba(255,255,255,.04)}
 .chatbot-suggestions::-webkit-scrollbar{display:none}

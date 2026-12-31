@@ -3363,17 +3363,58 @@ document.head.appendChild(st);
     chatbotBubble.addEventListener('click', () => toggleChat());
     if (chatbotCloseBtn) chatbotCloseBtn.addEventListener('click', () => toggleChat(false));
 
+    const WA_URL = 'https://wa.me/542634478522';
+    const WA_DISPLAY = '+54 2634 478522';
+    const STORE_EMAIL = 'mimo.la.tienda@gmail.com';
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function normalizeChatText(text) {
+        return String(text || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[¿?¡!.,;:()\[\]{}"'«»/\\]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function formatPriceARS(value) {
+        const num = Number(value);
+        if (!Number.isFinite(num)) return '';
+        return '$' + num.toLocaleString('es-AR');
+    }
+
+    function escapeRegex(str) {
+        return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function hasWholeWord(normalizedText, term) {
+        const pattern = new RegExp(`(?:^|\\s)${escapeRegex(term)}(?:$|\\s)`);
+        return pattern.test(normalizedText);
+    }
+
     // Agregar mensaje al panel
     function appendMessage(sender, text, isTyping = false) {
         const msgDiv = document.createElement('div');
         msgDiv.className = `chatbot-msg ${sender}${isTyping ? ' typing' : ''}`;
-        
+
         if (isTyping) {
             msgDiv.id = 'chatbotTypingIndicator';
             msgDiv.textContent = 'Escribiendo...';
+        } else if (sender === 'user') {
+            msgDiv.textContent = text;
         } else {
-            // Formateo básico de markdown (negritas y listas)
-            let formatted = text
+            // Formateo seguro de markdown (enlaces https, negritas, cursivas y saltos de línea)
+            let formatted = escapeHtml(text)
+                .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
                 .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
                 .replace(/\*(.*?)\*/g, '<em>$1</em>')
                 .replace(/\n/g, '<br>');
@@ -3390,46 +3431,482 @@ document.head.appendChild(st);
         if (el) el.remove();
     }
 
-    // Contexto dinámico de productos de la tienda
-    function buildStoreContext() {
+    // Búsqueda local inteligente de productos en vivo
+    const CHAT_STOPWORDS = new Set([
+        'que', 'como', 'cual', 'cuales', 'donde', 'cuando', 'cuanto', 'cuanta', 'cuantos',
+        'sale', 'sales', 'vale', 'cuesta', 'precio', 'precios', 'tienen', 'tenes', 'tiene',
+        'hay', 'esta', 'estan', 'busco', 'quiero', 'necesito', 'necesita', 'ver', 'mostrar',
+        'hola', 'buenas', 'buen', 'dia', 'tarde', 'noche', 'por', 'para', 'con', 'sin',
+        'los', 'las', 'una', 'uno', 'unos', 'unas', 'del', 'al', 'me', 'te', 'se', 'le',
+        'es', 'son', 'mas', 'muy', 'todo', 'toda', 'todos', 'todas', 'sobre', 'algo',
+        'algun', 'alguna', 'producto', 'productos', 'articulo', 'articulos', 'venden',
+        'vende', 'stock', 'disponible', 'disponibles', 'oferta', 'ofertas', 'promo',
+        'promos', 'promocion', 'descuento', 'descuentos', 'barato', 'baratos', 'mejor',
+        'favor', 'podes', 'puedo', 'hacer', 'hace', 'hacen', 'mimo', 'tienda', 'pagina',
+        'gracias', 'hola', 'bueno', 'si', 'no', 'en', 'de', 'el', 'la', 'y', 'o', 'a', 'mi'
+    ]);
+
+    function extractSearchTerms(normalizedText) {
+        return normalizedText
+            .split(' ')
+            .filter(w => w.length >= 2 && !CHAT_STOPWORDS.has(w))
+            .slice(0, 6);
+    }
+
+    function findMatchingProducts(userText, options = {}) {
+        const prods = window.products || [];
+        if (!prods.length) return [];
+
+        const normalized = normalizeChatText(userText);
+        const terms = extractSearchTerms(normalized);
+        if (!terms.length) return [];
+
+        const pool = options.onlyOffers
+            ? prods.filter(p => p.offerPrice && Number(p.offerPrice) !== Number(p.price))
+            : prods;
+
+        const scored = [];
+        for (const p of pool) {
+            const nameNorm = normalizeChatText(p.name);
+            const catNorm = normalizeChatText(p.category);
+            const descNorm = normalizeChatText(p.description || '');
+            let score = 0;
+
+            for (const t of terms) {
+                const isShort = t.length < 3;
+                const matchesName = isShort ? hasWholeWord(nameNorm, t) : nameNorm.includes(t);
+                const matchesCat = isShort ? hasWholeWord(catNorm, t) : catNorm.includes(t);
+                const matchesDesc = !isShort && descNorm.includes(t);
+
+                if (matchesName) score += 5;
+                else if (matchesCat) score += 3;
+                else if (matchesDesc) score += 1;
+            }
+
+            if (score > 0) {
+                scored.push({ product: p, score });
+            }
+        }
+
+        scored.sort((a, b) => b.score - a.score);
+        return scored.slice(0, options.limit || 4).map(item => item.product);
+    }
+
+    function formatProductBullet(p) {
+        const hasDiscount = p.offerPrice && Number(p.offerPrice) !== Number(p.price);
+        const priceText = hasDiscount
+            ? `${formatPriceARS(p.offerPrice)} *(antes ${formatPriceARS(p.price)})*`
+            : formatPriceARS(p.price);
+        const wholesaleNote = Array.isArray(p.priceTiers) && p.priceTiers.length > 0
+            ? ' • *Precio mayorista disponible*'
+            : '';
+        return `• **${p.name}** — ${priceText}${wholesaleNote}`;
+    }
+
+    // Diccionario completo de intenciones y respuestas locales (respuesta instantánea)
+    const CHATBOT_INTENTS = [
+        {
+            id: 'cuotas_tarjetas',
+            type: 'topic',
+            phrases: [
+                'cuotas fijas', 'sin interes', 'con interes', 'cuantas cuotas',
+                'tarjeta de credito', 'tarjeta de debito', 'tarjetas de credito',
+                'tarjetas de debito', 'american express', 'tarjeta naranja', 'que tarjetas'
+            ],
+            keywords: [
+                'cuota', 'cuotas', 'financiacion', 'financiamiento', 'interes',
+                'tarjeta', 'tarjetas', 'visa', 'mastercard', 'amex', 'cabal',
+                'naranja', 'credito', 'debito'
+            ],
+            reply: () => (
+                'Aceptamos **hasta 6 cuotas fijas** con todas las tarjetas de crédito a través de **Mercado Pago**:\n' +
+                '• Visa, Mastercard, American Express, Cabal y Tarjeta Naranja\n' +
+                '• Tarjetas de débito bancarias y dinero en cuenta\n' +
+                '• También podés abonar por **Transferencia Bancaria Directa**.'
+            )
+        },
+        {
+            id: 'transferencia',
+            type: 'topic',
+            phrases: [
+                'transferencia bancaria', 'datos bancarios', 'enviar comprobante',
+                'mandar comprobante', 'pago por transferencia'
+            ],
+            keywords: ['transferencia', 'transferencias', 'transferir', 'cbu', 'cvu', 'alias', 'bancaria', 'comprobante', 'banco'],
+            reply: () => (
+                '¡Sí! Aceptamos **Transferencia Bancaria Directa**.\n' +
+                'Al finalizar tu pedido en el checkout, elegí la opción de transferencia y el sistema te mostrará el **CBU/CVU, Alias y Titular** para abonar y enviarnos el comprobante por WhatsApp.'
+            )
+        },
+        {
+            id: 'seguridad_pago',
+            type: 'topic',
+            phrases: [
+                'es seguro', 'pago seguro', 'compra segura', 'es confiable',
+                'datos seguros', 'mis datos', 'son confiables'
+            ],
+            keywords: ['seguro', 'segura', 'seguridad', 'confiable', 'confianza', 'estafa', 'encriptado', 'protegida'],
+            reply: () => (
+                'Sí, comprar en **Mimo!** es totalmente seguro:\n' +
+                '• Tus pagos se procesan por **Mercado Pago** con encriptación de extremo a extremo (no guardamos datos de tarjetas).\n' +
+                '• Antes de despachar tu compra te enviamos **foto real** de tus productos preparados por WhatsApp.'
+            )
+        },
+        {
+            id: 'pagos',
+            type: 'topic',
+            phrases: [
+                'como puedo pagar', 'como se paga', 'como pago', 'como pagar',
+                'formas de pago', 'forma de pago', 'medios de pago', 'medio de pago',
+                'metodo de pago', 'metodos de pago', 'mercado pago', 'dinero en cuenta',
+                'como abono', 'como abonar'
+            ],
+            keywords: ['pagar', 'pago', 'pagos', 'abonar', 'abono', 'abonando', 'mercadopago', 'mp', 'efectivo', 'billetera'],
+            reply: () => (
+                'Podés pagar de forma rápida y segura con:\n' +
+                '• **Mercado Pago:** hasta 6 cuotas fijas con crédito, débito o dinero en cuenta (Visa, Mastercard, Amex, Cabal y Naranja).\n' +
+                '• **Transferencia Bancaria Directa:** los datos de CBU/Alias se te muestran al confirmar el pedido.'
+            )
+        },
+        {
+            id: 'fotos_reales',
+            type: 'topic',
+            phrases: [
+                'foto real', 'fotos reales', 'foto antes', 'fotos antes',
+                'fotos del producto', 'foto del producto', 'ver fotos', 'video real'
+            ],
+            keywords: ['fotos', 'foto'],
+            reply: () => (
+                '¡Sí, siempre! Una vez confirmado tu pedido, te enviamos automáticamente por **WhatsApp** una **foto real** de tus productos preparados antes de despacharlos, sin necesidad de pedirla.\n' +
+                `Si querés ver fotos o consultar antes de comprar, escribinos a [WhatsApp ${WA_DISPLAY}](${WA_URL}).`
+            )
+        },
+        {
+            id: 'seguimiento',
+            type: 'topic',
+            phrases: [
+                'seguimiento de pedido', 'seguir mi pedido', 'seguir el envio',
+                'donde esta mi pedido', 'estado de mi pedido', 'estado del pedido',
+                'numero de guia', 'mi paquete', 'rastrear pedido'
+            ],
+            keywords: ['seguimiento', 'seguir', 'rastrear', 'rastreo', 'tracking', 'guia', 'paquete'],
+            reply: () => (
+                'Apenas tu pedido sale de nuestro depósito, te enviamos la **guía y los datos de seguimiento por WhatsApp**.\n' +
+                `¿Querés consultar por un pedido en curso? Escribinos a [WhatsApp ${WA_DISPLAY}](${WA_URL}).`
+            )
+        },
+        {
+            id: 'envio_tiempos',
+            type: 'topic',
+            phrases: [
+                'cuanto tarda', 'cuanto demora', 'cuando llega', 'tiempo de entrega',
+                'dias habiles', 'en el dia', '24 hs', '48 hs', 'plazo de entrega', 'tiempo de envio'
+            ],
+            keywords: ['tarda', 'tardan', 'demora', 'demoran', 'plazo', 'rapido', '24h', '48h'],
+            reply: () => (
+                'Nuestros tiempos estimados de entrega son:\n' +
+                '• **CABA y GBA:** en el día o en **24 a 48 hs hábiles** por motomensajería.\n' +
+                '• **Interior del país:** de **2 a 5 días hábiles** según localidad, por empresa de cargo (ej. Vía Cargo).'
+            )
+        },
+        {
+            id: 'envio_costos',
+            type: 'topic',
+            phrases: [
+                'costo de envio', 'costo del envio', 'cuanto sale el envio',
+                'precio del envio', 'valor del envio', 'envio gratis',
+                'cuanto cuesta el envio', 'sale el envio', 'via cargo'
+            ],
+            keywords: ['flete', 'recargo', 'gratis'],
+            reply: () => (
+                'El costo de envío depende de tu zona:\n' +
+                '• **CABA:** envíos desde **gratis** según la promo vigente (también ves el estimado exacto al cargar tu provincia en el checkout).\n' +
+                '• **Interior del país:** despachamos por empresa de cargo (como **Vía Cargo**). El flete (referencia hasta $25.000) se abona al retirar en sucursal.'
+            )
+        },
+        {
+            id: 'envios',
+            type: 'topic',
+            phrases: [
+                'como hacen los envios', 'hacen envios', 'envios al interior',
+                'todo el pais', 'retiro en sucursal', 'retirar en sucursal',
+                'a domicilio', 'buenos aires', 'gran buenos aires', 'a mi provincia'
+            ],
+            keywords: [
+                'envio', 'envios', 'enviar', 'envian', 'despacho', 'despachan',
+                'despachar', 'entrega', 'entregas', 'entregar', 'entregan',
+                'interior', 'provincia', 'provincias', 'caba', 'gba', 'encomienda',
+                'sucursal', 'correo', 'moto', 'motomensajeria', 'cargo', 'mendoza'
+            ],
+            reply: () => (
+                'Realizamos **envíos a todo el país** 🚚:\n' +
+                '• **CABA y GBA:** en el día o 24/48 hs hábiles por motomensajería.\n' +
+                '• **Interior:** despachos diarios por empresa de cargo (**Vía Cargo**) a retirar en sucursal, con flete a cargo del comprador (demora 2 a 5 días hábiles).\n' +
+                '• Al despachar te mandamos la **foto real** del pedido y la **guía por WhatsApp**.'
+            )
+        },
+        {
+            id: 'mayorista',
+            type: 'topic',
+            phrases: [
+                'por mayor', 'al por mayor', 'compra mayorista', 'compras mayoristas',
+                'precios mayoristas', 'precio mayorista', 'precio por cantidad',
+                'precios por cantidad', 'por cantidad', 'ventas mayoristas'
+            ],
+            keywords: ['mayorista', 'mayoristas', 'revendedor', 'revendedores', 'reventa', 'negocio', 'escalonado', 'escala', 'bulto', 'cantidad', 'x3', 'x5', 'x10'],
+            reply: () => (
+                '¡Sí! Tenemos **precios mayoristas escalonados automáticos** llevando **3, 5 o 10+ unidades**.\n' +
+                'En el detalle de cada producto podés desplegar la tabla de precios por cantidad y el descuento se aplica **solo en el carrito**.\n' +
+                `Para pedidos a medida o reventa, escribinos a [WhatsApp ${WA_DISPLAY}](${WA_URL}).`
+            )
+        },
+        {
+            id: 'combos',
+            type: 'topic',
+            phrases: ['combo personalizado', 'combos mayoristas', 'combo en oferta', 'arman combos'],
+            keywords: ['combo', 'combos', 'pack', 'packs', 'kit', 'kits'],
+            reply: (userText) => {
+                const comboMatches = findMatchingProducts(userText + ' combo', { limit: 3 });
+                if (comboMatches.length) {
+                    const list = comboMatches.map(formatProductBullet).join('\n');
+                    return `¡Sí! Estos son algunos **combos** disponibles ahora:\n${list}\n\nTambién armamos combos a medida por [WhatsApp ${WA_DISPLAY}](${WA_URL}).`;
+                }
+                return `¡Sí! Publicamos combos en oferta especial y también armamos **combos mayoristas a medida**. Escribinos a [WhatsApp ${WA_DISPLAY}](${WA_URL}) para coordinar el tuyo.`;
+            }
+        },
+        {
+            id: 'ofertas',
+            type: 'topic',
+            phrases: ['en oferta', 'esta en oferta', 'mas barato', 'precio especial', 'tiene descuento'],
+            keywords: ['oferta', 'ofertas', 'descuento', 'descuentos', 'promo', 'promos', 'promocion', 'promociones', 'liquidacion', 'rebaja', 'rebajas'],
+            reply: (userText) => {
+                const prods = window.products || [];
+                const filteredOffers = findMatchingProducts(userText, { onlyOffers: true, limit: 4 });
+                const offers = filteredOffers.length
+                    ? filteredOffers
+                    : prods.filter(p => p.offerPrice && Number(p.offerPrice) !== Number(p.price)).slice(0, 4);
+
+                if (offers.length) {
+                    const list = offers.map(formatProductBullet).join('\n');
+                    return `¡Sí! Mirá estas **ofertas activas** ahora:\n${list}\n\nPodés ver más en la sección de ofertas de la tienda.`;
+                }
+                return 'Podés ver las ofertas destacadas del momento en el carrusel de nuestra página principal.';
+            }
+        },
+        {
+            id: 'horario',
+            type: 'topic',
+            phrases: [
+                'horario de atencion', 'horarios de atencion', 'cuando atienden',
+                'dias de atencion', 'a que hora', 'estan abiertos', 'esta abierto'
+            ],
+            keywords: ['horario', 'horarios', 'hora', 'abren', 'abierto', 'abiertos', 'cierran', 'cerrado', 'sabado', 'sabados', 'domingo', 'domingos'],
+            reply: () => (
+                'Nuestro horario de atención es de **Lunes a Sábados de 9:00 a 20:00 hs**.\n' +
+                'Podés dejarnos tu consulta en cualquier momento por WhatsApp y te respondemos apenas abrimos.'
+            )
+        },
+        {
+            id: 'contacto_whatsapp',
+            type: 'topic',
+            phrases: [
+                'hablar con alguien', 'persona real', 'atencion humana', 'atencion al cliente',
+                'numero de whatsapp', 'numero de telefono', 'correo electronico',
+                'pasar el numero', 'pasame el numero', 'pasame el wsp', 'me ayudas'
+            ],
+            keywords: [
+                'whatsapp', 'wsp', 'wpp', 'ws', 'telefono', 'numero', 'celular',
+                'asesor', 'humano', 'contacto', 'contactar', 'email', 'mail', 'gmail',
+                'comunicarme', 'soporte', 'ayuda', 'atencion'
+            ],
+            reply: () => (
+                '¡Claro! Podés comunicarte directo con nuestro equipo:\n' +
+                `• **WhatsApp:** [${WA_DISPLAY}](${WA_URL})\n` +
+                `• **Email:** ${STORE_EMAIL}\n` +
+                '• **Horario:** Lunes a Sábados de 9:00 a 20:00 hs.'
+            )
+        },
+        {
+            id: 'compra_pasos',
+            type: 'topic',
+            phrases: [
+                'como comprar', 'como compro', 'como hago un pedido', 'como hacer un pedido',
+                'como hago para comprar', 'finalizar compra', 'paso a paso'
+            ],
+            keywords: ['comprar', 'compro', 'carrito', 'checkout', 'pedido'],
+            reply: () => (
+                'Comprar en **Mimo!** es súper simple:\n' +
+                '1. Elegí el producto y sumalo al **carrito**.\n' +
+                '2. Tocá **Ir a Pagar** y completá tus datos de envío.\n' +
+                '3. Elegí **Mercado Pago** (tarjetas/cuotas) o **Transferencia**.\n' +
+                '4. ¡Listo! Te mandamos foto real y seguimiento por WhatsApp.'
+            )
+        },
+        {
+            id: 'garantia_devolucion',
+            type: 'topic',
+            phrases: ['vino fallado', 'no funciona', 'quiero cambiar', 'quiero devolver', 'hacer un cambio'],
+            keywords: ['garantia', 'cambio', 'cambios', 'devolucion', 'devolver', 'falla', 'fallado', 'defectuoso', 'roto', 'reembolso', 'reclamo'],
+            reply: () => (
+                `Para consultas sobre **garantía, cambios o cualquier inconveniente** con tu producto, escribinos directo a [WhatsApp ${WA_DISPLAY}](${WA_URL}) con tu número de pedido o foto y te ayudamos a resolverlo.`
+            )
+        },
+        {
+            id: 'categorias_catalogo',
+            type: 'topic',
+            phrases: [
+                'que productos tienen', 'que tienen', 'que venden', 'ver productos',
+                'mostrar productos', 'ver catalogo', 'todo lo que tienen', 'que categorias'
+            ],
+            keywords: ['productos', 'catalogo', 'categorias', 'categoria', 'stock', 'disponible', 'disponibles'],
+            reply: (userText) => {
+                const prods = window.products || [];
+                const specific = findMatchingProducts(userText, { limit: 4 });
+                if (specific.length) {
+                    const list = specific.map(formatProductBullet).join('\n');
+                    return `Encontré estas opciones en nuestro catálogo:\n${list}\n\nPodés buscarlas arriba o consultar más detalles por [WhatsApp ${WA_DISPLAY}](${WA_URL}).`;
+                }
+                const categories = [...new Set(prods.map(p => p.category).filter(Boolean))];
+                if (categories.length) {
+                    return `Tenemos **${prods.length} productos** en las categorías: **${categories.join(', ')}**.\n¿Buscás algún producto o marca en especial? Escribilo y te paso el precio al instante.`;
+                }
+                return 'Podés explorar todos nuestros productos directamente en la tienda o usar la barra de búsqueda 🔍.';
+            }
+        },
+        {
+            id: 'despedida',
+            type: 'social',
+            phrases: ['nos vemos', 'hasta luego', 'hasta pronto', 'chau gracias'],
+            keywords: ['chau', 'chao', 'adios', 'bye'],
+            reply: () => '¡Gracias por visitar **Mimo!** 👋 Cuando necesites algo más, acá estoy para ayudarte.'
+        },
+        {
+            id: 'agradecimiento',
+            type: 'social',
+            phrases: ['muchas gracias', 'mil gracias', 'te agradezco', 'todo claro', 'me sirvio'],
+            keywords: ['gracias', 'genial', 'excelente', 'perfecto', 'buenisimo', 'joya', 'barbaro', 'espectacular', 'ok', 'listo', 'dale'],
+            reply: () => '¡De nada! 😊 Si tenés alguna otra duda sobre productos, envíos, pagos o mayoristas, preguntame nomás.'
+        },
+        {
+            id: 'saludo',
+            type: 'social',
+            phrases: ['buen dia', 'buenos dias', 'buenas tardes', 'buenas noches', 'que tal', 'como estas', 'como andas', 'todo bien'],
+            keywords: ['hola', 'holaa', 'holis', 'buenas', 'hey', 'saludos'],
+            reply: () => '¡Hola! 👋 Soy el asistente de **Mimo!**. Preguntame sobre **productos, precios, ofertas, envíos, formas de pago, mayoristas u horarios**.'
+        }
+    ];
+
+    function matchLocalIntent(userText) {
+        const normalized = normalizeChatText(userText);
+        if (!normalized) return null;
+
+        let bestTopic = null;
+        let bestTopicScore = 0;
+        let bestSocial = null;
+        let bestSocialScore = 0;
+
+        for (const intent of CHATBOT_INTENTS) {
+            let score = 0;
+            if (intent.phrases) {
+                for (const phrase of intent.phrases) {
+                    if (normalized.includes(phrase)) score += 4;
+                }
+            }
+            if (intent.keywords) {
+                for (const kw of intent.keywords) {
+                    if (hasWholeWord(normalized, kw)) score += 2;
+                }
+            }
+
+            if (score > 0) {
+                if (intent.type === 'topic' && score > bestTopicScore) {
+                    bestTopic = intent;
+                    bestTopicScore = score;
+                } else if (intent.type === 'social' && score > bestSocialScore) {
+                    bestSocial = intent;
+                    bestSocialScore = score;
+                }
+            }
+        }
+
+        return { topic: bestTopic, social: bestSocial };
+    }
+
+    function getLocalResponse(userText) {
+        const match = matchLocalIntent(userText);
+
+        // 1. Si coincide un tema puntual (pagos, envíos, ofertas, etc.), responder al instante
+        if (match && match.topic) {
+            return match.topic.reply(userText);
+        }
+
+        // 2. Si preguntó por un producto/marca/categoría concreta, buscar en vivo en el catálogo
+        const matchedProducts = findMatchingProducts(userText, { limit: 4 });
+        if (matchedProducts.length) {
+            const list = matchedProducts.map(formatProductBullet).join('\n');
+            return `Esto encontré en nuestro catálogo:\n${list}\n\nPodés abrir cada producto en la tienda para ver fotos, detalles y cuotas. ¿Buscás algo más?`;
+        }
+
+        // 3. Saludo / agradecimiento / despedida puro
+        if (match && match.social) {
+            return match.social.reply(userText);
+        }
+
+        return null;
+    }
+
+    // Contexto compacto para Pollinations AI (evita timeouts por prompts gigantes)
+    function buildStoreContext(userText) {
         const prods = window.products || [];
         if (!prods.length) {
-            return 'Actualmente no hay productos cargados en catálogo.';
+            return `Eres el asistente virtual de "Mimo!", tienda de tecnología en Argentina. Pagos: Mercado Pago (hasta 6 cuotas fijas, crédito, débito) y transferencia bancaria. Envíos: todo el país (CABA/GBA 24-48 hs, interior 2-5 días por Vía Cargo). WhatsApp: ${WA_DISPLAY}. Horario: Lunes a Sábados de 9:00 a 20:00 hs. Responde en español rioplatense, breve y cordial.`;
         }
 
         const categories = [...new Set(prods.map(p => p.category).filter(Boolean))];
-        const productList = prods.slice(0, 150).map(p => {
-            const price = p.offerPrice && p.offerPrice !== p.price ? p.offerPrice : p.price;
-            return `- ${p.name} (Categoría: ${p.category || 'General'}, Precio: $${Number(price).toLocaleString('es-AR')}${p.badge ? ', Destacado: ' + p.badge : ''})`;
+        const relevant = findMatchingProducts(userText, { limit: 15 });
+        const sample = relevant.length ? relevant : prods.slice(0, 20);
+        const productList = sample.map(p => {
+            const price = p.offerPrice && Number(p.offerPrice) !== Number(p.price) ? p.offerPrice : p.price;
+            return `- ${p.name} (${p.category || 'General'}, ${formatPriceARS(price)})`;
         }).join('\n');
 
-        return `Eres el asistente virtual amable, profesional y conciso de "Mimo!", una tienda de tecnología premium en Argentina.
-Información de la tienda:
-- Categorías disponibles: ${categories.join(', ')}.
-- Envíos: Envíos a todo el país. Los envíos al interior se realizan mediante empresas de encomienda/cargo a retirar en sucursal con flete a cargo del comprador.
-- Pagos: Mercado Pago, tarjetas de crédito, débito y transferencias.
-- Catálogo de productos disponibles ahora:
+        return `Eres el asistente virtual amable y conciso de "Mimo!", tienda de tecnología en Argentina.
+Info clave:
+- Categorías (${prods.length} productos): ${categories.join(', ')}.
+- Pagos: Mercado Pago (hasta 6 cuotas fijas con Visa, Mastercard, Amex, Cabal, Naranja, débito y dinero en cuenta) y Transferencia Bancaria.
+- Envíos: CABA/GBA en el día o 24-48 hs hábiles por moto; interior 2-5 días hábiles por empresa de cargo (Vía Cargo, flete a cargo del comprador al retirar).
+- Mayoristas: precios escalonados automáticos x3, x5 o x10+ unidades.
+- Fotos reales: se envían por WhatsApp antes de despachar.
+- WhatsApp: ${WA_DISPLAY} | Email: ${STORE_EMAIL} | Horario: Lunes a Sábados 9:00 a 20:00 hs.
+Productos relevantes:
 ${productList}
 
-Instrucciones:
-1. Responde siempre en español rioplatense o neutro, con tono cordial y servicial.
-2. Si te preguntan por un producto, usa la lista provista. Si no está en la lista, aclara con amabilidad que no lo tienes en stock actualmente pero invítalos a consultar por WhatsApp.
-3. Sé breve y directo (máximo 2 a 3 oraciones por respuesta o una lista corta con viñetas •).
-4. No inventes precios ni características técnicas que no estén en la lista.`;
+Instrucciones: Responde en español rioplatense, máximo 2 a 3 oraciones. No inventes precios ni stock fuera de la lista; si no figura, invitá a consultar por WhatsApp.`;
     }
 
-    // Llamada gratuita a Pollinations AI (sin key)
+    function defaultFallbackResponse() {
+        return (
+            'No pude encontrar una respuesta exacta para eso, pero podés preguntarme sobre:\n' +
+            '• **Productos, precios y ofertas**\n' +
+            '• **Formas de pago y cuotas**\n' +
+            '• **Envíos, tiempos y seguimiento**\n' +
+            '• **Compras mayoristas y horarios**\n\n' +
+            `También podés escribirnos directo a [WhatsApp ${WA_DISPLAY}](${WA_URL}).`
+        );
+    }
+
+    // Llamada gratuita a Pollinations AI (solo para preguntas abiertas no cubiertas localmente)
     async function askPollinations(userText) {
-        const systemPrompt = buildStoreContext();
-        
+        const systemPrompt = buildStoreContext(userText);
+
         const messages = [
             { role: 'system', content: systemPrompt },
-            ...conversationHistory.slice(-4), // últimos 2 turnos para contexto
+            ...conversationHistory.slice(-4),
             { role: 'user', content: userText }
         ];
 
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12000); // 12s timeout
+        const timeout = setTimeout(() => controller.abort(), 8000);
 
         try {
             const res = await fetch('https://text.pollinations.ai/', {
@@ -3446,42 +3923,13 @@ Instrucciones:
             clearTimeout(timeout);
 
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const text = await res.text();
-            return text.trim();
+            const text = (await res.text()).trim();
+            return text || defaultFallbackResponse();
         } catch (err) {
             clearTimeout(timeout);
             console.warn('Pollinations chatbot fallback:', err);
-            return localFallbackResponse(userText);
+            return defaultFallbackResponse();
         }
-    }
-
-    // Respuestas locales inmediatas si la IA tarda o falla la red
-    function localFallbackResponse(userText) {
-        const q = userText.toLowerCase();
-        const prods = window.products || [];
-
-        if (q.includes('envio') || q.includes('envío') || q.includes('entregar') || q.includes('flete')) {
-            return 'Realizamos envíos a todo el país. Para el interior, despachamos mediante empresas de cargo y retirás en sucursal abonando el flete al retirar. ¡Llega rápido y seguro!';
-        }
-        if (q.includes('pago') || q.includes('tarjeta') || q.includes('cuota') || q.includes('transferencia')) {
-            return 'Aceptamos todos los medios de pago a través de Mercado Pago: tarjetas de débito, crédito en cuotas y dinero en cuenta.';
-        }
-        if (q.includes('oferta') || q.includes('descuento') || q.includes('promo')) {
-            const offers = prods.filter(p => p.offerPrice && p.offerPrice !== p.price);
-            if (offers.length) {
-                const list = offers.slice(0, 3).map(p => `• **${p.name}** a $${Number(p.offerPrice).toLocaleString('es-AR')}`).join('\n');
-                return `¡Sí! Tenemos estas ofertas activas ahora:\n${list}\n\nPodés verlas en la sección de ofertas.`;
-            }
-            return 'Podés ver las ofertas destacadas del momento en el carrusel de nuestra página principal.';
-        }
-        if (q.includes('producto') || q.includes('tenes') || q.includes('tienen') || q.includes('catalogo') || q.includes('stock')) {
-            const categories = [...new Set(prods.map(p => p.category).filter(Boolean))];
-            if (categories.length) {
-                return `Tenemos productos en las siguientes categorías: **${categories.join(', ')}** (${prods.length} productos en stock). ¿Buscás algo en particular?`;
-            }
-            return 'Podés explorar todos nuestros productos directamente en la tienda o usar la barra de búsqueda 🔍.';
-        }
-        return '¡Gracias por tu consulta! Podés buscar cualquier producto en el buscador de la tienda o consultarnos lo que necesites sobre envíos, pagos y stock.';
     }
 
     // Enviar mensaje
@@ -3501,13 +3949,22 @@ Instrucciones:
         appendMessage('bot', '', true);
 
         try {
-            const answer = await askPollinations(text);
+            const instantAnswer = getLocalResponse(text);
+            let answer;
+
+            if (instantAnswer) {
+                await new Promise(resolve => setTimeout(resolve, 280));
+                answer = instantAnswer;
+            } else {
+                answer = await askPollinations(text);
+            }
+
             removeTyping();
             appendMessage('bot', answer);
             conversationHistory.push({ role: 'assistant', content: answer });
         } catch (e) {
             removeTyping();
-            appendMessage('bot', localFallbackResponse(text));
+            appendMessage('bot', defaultFallbackResponse());
         } finally {
             isWaitingResponse = false;
             chatbotSend.disabled = false;
