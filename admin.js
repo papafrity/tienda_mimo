@@ -7,9 +7,9 @@ const dashboard = document.getElementById('dashboard');
 const loginBtn = document.getElementById('loginBtn');
 const loginError = document.getElementById('loginError');
 
-// Tu UID de administrador autorizado. Se configura automáticamente en el primer login.
-// Si necesitás cambiarlo, borrá el valor guardado en localStorage 'mimo_admin_uid'.
-let ADMIN_UID = localStorage.getItem('mimo_admin_uid') || '';
+// UID de administrador autorizado (debe coincidir con isAdmin() en firestore.rules).
+// No se toma de localStorage para que otra cuenta de Google no pueda entrar al panel.
+const ADMIN_UID = 'LnoCiM6hGoNvKEglgminZN2JpxM2';
 
 function showDashboard() {
     loginScreen.classList.add('hidden');
@@ -41,18 +41,6 @@ auth.getRedirectResult().then(result => {
 
 auth.onAuthStateChanged((user) => {
     if (user) {
-        // Si no hay admin UID guardado, este es el primer login. Guardar el UID.
-        if (!ADMIN_UID) {
-            ADMIN_UID = user.uid;
-            localStorage.setItem('mimo_admin_uid', user.uid);
-            alert(
-                '✅ ¡Primera configuración exitosa!\n\n' +
-                'Tu UID de administrador es:\n' + user.uid + '\n\n' +
-                'Copialo y pegalo en las Reglas de Firestore donde dice TU_UID_AQUI.\n' +
-                'Este mensaje solo aparece una vez.'
-            );
-        }
-        
         // Verificar que sea el admin autorizado
         if (user.uid === ADMIN_UID) {
             showDashboard();
@@ -1635,6 +1623,106 @@ loadStats();
 // ─── ORDER MANAGEMENT ─────────────────────────────────────
 const statusLabels = { initiated:'⚪ Iniciado', pending:'🟡 Pendiente', paid:'🟢 Pagado', shipped:'🔵 Enviado', delivered:'✅ Entregado', cancelled:'🔴 Cancelado' };
 const statusFlow = { initiated:['paid','cancelled'], pending:['paid','cancelled'], paid:['shipped','cancelled'], shipped:['delivered','cancelled'], delivered:[], cancelled:[] };
+const statusActionMeta = {
+    paid: { icon: '💳', label: 'Marcar como pagado' },
+    shipped: { icon: '📦', label: 'Marcar como enviado' },
+    delivered: { icon: '✅', label: 'Marcar como entregado' },
+    cancelled: { icon: '❌', label: 'Cancelar pedido' }
+};
+
+let allOrdersCache = [];
+
+function orderToMillis(v) {
+    if (!v) return 0;
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    if (typeof v.toDate === 'function') return v.toDate().getTime();
+    if (typeof v.seconds === 'number') return v.seconds * 1000;
+    const t = new Date(v).getTime();
+    return isNaN(t) ? 0 : t;
+}
+
+function getAbandonedAgeHours() {
+    return Number(document.getElementById('abandonedAgeFilter')?.value ?? 24) || 0;
+}
+
+function getAbandonedThresholdLabel(hours) {
+    if (hours === 0) return 'todos los iniciados';
+    if (hours === 24) return 'con más de 24 h';
+    if (hours === 168) return 'con más de 7 días';
+    return `con más de ${hours} h`;
+}
+
+function getAbandonedOrders(orders, hours, now = Date.now()) {
+    const cutoff = hours > 0 ? hours * 3600 * 1000 : 0;
+    return orders.filter(({ data: o }) => {
+        if ((o.status || 'initiated') !== 'initiated') return false;
+        if (cutoff === 0) return true;
+        const t = orderToMillis(o.createdAt);
+        return t > 0 && (now - t) >= cutoff;
+    });
+}
+
+function updateAbandonedCleanupButton() {
+    const btn = document.getElementById('cleanupAbandonedBtn');
+    if (!btn) return;
+    const hours = getAbandonedAgeHours();
+    const count = getAbandonedOrders(allOrdersCache, hours).length;
+    const label = getAbandonedThresholdLabel(hours);
+    btn.textContent = count > 0 ? `🧹 Limpiar abandonados (${count})` : '🧹 Limpiar abandonados';
+    btn.title = `Eliminar pedidos iniciados (${label}). Ahora hay ${count}.`;
+}
+
+async function cleanupAbandonedOrders() {
+    const btn = document.getElementById('cleanupAbandonedBtn');
+    const hours = getAbandonedAgeHours();
+    const label = getAbandonedThresholdLabel(hours);
+    if (btn) btn.disabled = true;
+    try {
+        const snapshot = await db.collection('orders').where('status', '==', 'initiated').get();
+        const orders = [];
+        snapshot.forEach(doc => orders.push({ id: doc.id, data: doc.data() || {} }));
+        const toDelete = getAbandonedOrders(orders, hours);
+        if (toDelete.length === 0) {
+            showToast(`No hay pedidos abandonados (${label})`, 'info');
+            return;
+        }
+        const msg = `Se eliminarán ${toDelete.length} pedido(s) abandonado(s) (${label}).\n\nEsta acción no se puede deshacer. ¿Continuar?`;
+        if (!confirm(msg)) return;
+        for (let i = 0; i < toDelete.length; i += 400) {
+            const batch = db.batch();
+            toDelete.slice(i, i + 400).forEach(item => batch.delete(db.collection('orders').doc(item.id)));
+            await batch.commit();
+        }
+        closeOrderModal();
+        showToast(`${toDelete.length} pedido(s) abandonado(s) eliminado(s)`, 'success');
+        await Promise.all([loadOrders(), loadStats()]);
+    } catch (e) {
+        console.error('Error cleaning abandoned orders:', e);
+        showFirebaseErrorAlert('limpiar los pedidos abandonados', e);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function updateOrderStatus(id, next, refreshModal = false) {
+    if (!id || !next) return false;
+    const label = statusLabels[next] || next;
+    if (!confirm(`¿Cambiar estado a "${label}"?`)) return false;
+    try {
+        await db.collection('orders').doc(id).update({
+            status: next,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        showToast(`Estado actualizado: ${label}`, 'success');
+        await Promise.all([loadOrders(), loadStats()]);
+        if (refreshModal) await viewOrder(id);
+        return true;
+    } catch (e) {
+        console.error('Error updating order:', e);
+        showFirebaseErrorAlert('actualizar el pedido', e);
+        return false;
+    }
+}
 
 async function loadOrders() {
     const filter = document.getElementById('orderStatusFilter').value || 'all';
@@ -1656,14 +1744,9 @@ async function loadOrders() {
         }
         const orders = [];
         snapshot.forEach(doc => orders.push({ id: doc.id, data: doc.data() || {} }));
-        const toMillis = (v) => {
-            if (!v) return 0;
-            if (typeof v.toMillis === 'function') return v.toMillis();
-            if (typeof v.toDate === 'function') return v.toDate().getTime();
-            const t = new Date(v).getTime();
-            return isNaN(t) ? 0 : t;
-        };
-        orders.sort((a, b) => toMillis(b.data.createdAt) - toMillis(a.data.createdAt));
+        orders.sort((a, b) => orderToMillis(b.data.createdAt) - orderToMillis(a.data.createdAt));
+        allOrdersCache = orders;
+        updateAbandonedCleanupButton();
 
         tbody.innerHTML = '';
         let matchCount = 0;
@@ -1671,7 +1754,8 @@ async function loadOrders() {
         orders.forEach(({ id, data: o }) => {
             if (filter !== 'all' && o.status !== filter) return;
 
-            const dateObj = o.createdAt ? (o.createdAt.toDate ? o.createdAt.toDate() : new Date(o.createdAt)) : null;
+            const createdMs = orderToMillis(o.createdAt);
+            const dateObj = createdMs ? new Date(createdMs) : null;
             const dateStr = dateObj ? dateObj.toLocaleDateString('es-AR') : '-';
 
             // Client Filter
@@ -1721,19 +1805,7 @@ async function loadOrders() {
             btn.addEventListener('click', () => viewOrder(btn.dataset.id));
         });
         tbody.querySelectorAll('.status-btn').forEach(btn => {
-            btn.addEventListener('click', async () => {
-                const id = btn.dataset.id;
-                const next = btn.dataset.next;
-                if (!confirm(`¿Cambiar estado a "${statusLabels[next]}"?`)) return;
-                try {
-                    await db.collection('orders').doc(id).update({ status: next, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
-                    loadOrders();
-                    loadStats();
-                } catch (e) {
-                    console.error('Error updating order:', e);
-                    showFirebaseErrorAlert('actualizar el pedido', e);
-                }
-            });
+            btn.addEventListener('click', () => updateOrderStatus(btn.dataset.id, btn.dataset.next));
         });
         tbody.querySelectorAll('.del-order-btn').forEach(btn => {
             btn.addEventListener('click', () => confirmAndDeleteOrder(btn.dataset.id));
@@ -1779,11 +1851,21 @@ async function viewOrder(id) {
         const doc = await db.collection('orders').doc(id).get();
         if (!doc.exists) return;
         const o = doc.data();
-        const date = o.createdAt ? (o.createdAt.toDate ? o.createdAt.toDate() : new Date(o.createdAt)).toLocaleString('es-AR') : '-';
+        const createdMs = orderToMillis(o.createdAt);
+        const date = createdMs ? new Date(createdMs).toLocaleString('es-AR') : '-';
         const content = document.getElementById('orderDetailContent');
         const esc = (v) => escRevHtml(v == null ? '' : v);
+        const status = o.status || 'initiated';
+        const nextStatuses = statusFlow[status] || [];
+        const statusButtonsHtml = nextStatuses.map(next => {
+            const meta = statusActionMeta[next] || { icon: '•', label: `Marcar como ${statusLabels[next] || next}` };
+            return `<button type="button" class="order-status-btn" data-next="${next}">${meta.icon} ${esc(meta.label)}</button>`;
+        }).join('');
+        const noStatusChangesMsg = (status === 'delivered' || status === 'cancelled')
+            ? 'Estado final: no tiene más cambios disponibles'
+            : 'Sin cambios de estado disponibles';
         content.innerHTML = `
-            <div class="order-detail-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1.5rem;background:var(--surface-color);padding:1rem;border-radius:10px">
+            <div class="order-detail-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1.2rem;background:var(--surface-color);padding:1rem;border-radius:10px">
                 <div><strong>Pedido:</strong> ${esc(id)}</div>
                 <div><strong>Cliente:</strong> ${esc(o.customer?.name || '—')}</div>
                 <div><strong>Email:</strong> ${esc(o.customer?.email || '—')}</div>
@@ -1792,8 +1874,12 @@ async function viewOrder(id) {
                 <div><strong>Dirección:</strong> ${esc(o.customer?.address || '—')}, ${esc(o.customer?.city || '—')}, ${esc(o.customer?.province || o.shippingProvince || '—')}</div>
                 <div><strong>CP:</strong> ${esc(o.customer?.zip || '—')}</div>
                 <div><strong>Fecha:</strong> ${esc(date)}</div>
-                <div><strong>Estado:</strong> ${statusLabels[o.status] || esc(o.status)}</div>
+                <div><strong>Estado:</strong> <span class="order-modal-status" data-status="${esc(status)}">${statusLabels[status] || esc(status)}</span></div>
                 ${o.paymentId ? `<div><strong>MP ID:</strong> ${esc(o.paymentId)}</div>` : ''}
+            </div>
+            <div class="order-status-actions">
+                <span class="order-status-actions-label">Cambiar estado:</span>
+                ${statusButtonsHtml || `<span class="order-status-actions-empty">${noStatusChangesMsg}</span>`}
             </div>
             <div style="overflow-x:auto">
             <table class="admin-table order-items-table" style="font-size:.85rem;width:100%">
@@ -1807,6 +1893,9 @@ async function viewOrder(id) {
                 <div style="font-size:1.2rem;font-weight:800;color:var(--accent-color)">Total: $${fmt(o.total || 0)}</div>
             </div>
         `;
+        content.querySelectorAll('.order-status-btn').forEach(btn => {
+            btn.addEventListener('click', () => updateOrderStatus(id, btn.dataset.next, true));
+        });
         content.querySelector('#deleteOrderFromModalBtn')?.addEventListener('click', () => confirmAndDeleteOrder(id));
         document.getElementById('orderModal').classList.add('active');
         document.body.style.overflow = 'hidden';
@@ -1829,6 +1918,8 @@ document.getElementById('reloadOrdersBtn').addEventListener('click', () => {
     loadOrders();
     loadStats();
 });
+document.getElementById('abandonedAgeFilter')?.addEventListener('change', updateAbandonedCleanupButton);
+document.getElementById('cleanupAbandonedBtn')?.addEventListener('click', cleanupAbandonedOrders);
 loadOrders();
 
 // ─── GOOGLE IMAGES SEARCH// ─── GOOGLE IMAGES SEARCH (OPCIÓN 2B) ─────────────────────────
@@ -3037,7 +3128,7 @@ if(saveManRevBtn) {
             const date = dateStr ? new Date(dateStr + 'T12:00:00') : new Date();
             await db.collection('products').doc(prodId).collection('reviews').add({
                 userName: name,
-                score: score,
+                rating: score,
                 comment: comment,
                 date: firebase.firestore.Timestamp.fromDate(date)
             });

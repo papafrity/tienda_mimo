@@ -1,4 +1,14 @@
 const { MercadoPagoConfig, Preference } = require('mercadopago');
+const { db } = require('../lib/firebase-admin');
+
+const DEFAULT_HOST = 'https://tienda-mimo.vercel.app';
+
+function resolveHost(req) {
+    const origin = req.headers && req.headers.origin;
+    if (typeof origin === 'string' && /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) return origin;
+    if (typeof origin === 'string' && /^http:\/\/localhost(:\d+)?$/i.test(origin)) return origin;
+    return DEFAULT_HOST;
+}
 
 module.exports = async (req, res) => {
     // CORS headers
@@ -20,42 +30,56 @@ module.exports = async (req, res) => {
         const accessToken = process.env.MP_ACCESS_TOKEN;
         if (!accessToken || accessToken === 'TEST-TU-ACCESS-TOKEN-AQUI') {
             console.error('MP_ACCESS_TOKEN no configurado o es el placeholder por defecto.');
-            return res.status(500).json({ 
-                message: 'Error de configuración: Falta el Access Token de Mercado Pago en las variables de entorno de Vercel.' 
+            return res.status(500).json({
+                message: 'Error de configuración: Falta el Access Token de Mercado Pago en las variables de entorno de Vercel.'
             });
         }
 
         const client = new MercadoPagoConfig({ accessToken });
 
-        const { cart, orderId } = req.body;
-        if (!cart || cart.length === 0) {
-            return res.status(400).json({ message: 'El carrito está vacío' });
-        }
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
         if (!orderId) {
             return res.status(400).json({ message: 'Falta el ID del pedido' });
         }
 
-        // Convertir formato del carrito frontend a formato Mercado Pago
-        // Validar que cada item tenga un precio válido > 0
+        // El carrito y los precios se leen del pedido guardado en Firestore
+        // (creado por /api/create-order). Nunca se confía en precios del cliente.
+        const orderSnap = await db.collection('orders').doc(orderId).get();
+        if (!orderSnap.exists) {
+            return res.status(404).json({ message: 'El pedido no existe.' });
+        }
+        const order = orderSnap.data() || {};
+        if (order.status && order.status !== 'initiated' && order.status !== 'pending') {
+            return res.status(409).json({ message: 'El pedido ya no está pendiente de pago.' });
+        }
+
+        const cart = Array.isArray(order.cart) ? order.cart : [];
+        if (cart.length === 0) {
+            return res.status(400).json({ message: 'El pedido no tiene productos.' });
+        }
+
+        // Convertir formato del carrito guardado a formato Mercado Pago
         const items = cart.map(item => {
-            const unitPrice = Number(item.offerPrice != null ? item.offerPrice : item.price);
-            if (!unitPrice || unitPrice <= 0) {
-                throw new Error(`Precio inválido para el producto "${item.name}": ${unitPrice}`);
+            const unitPrice = Number(item.price);
+            const qty = Number(item.qty) || 1;
+            if (!unitPrice || unitPrice <= 0 || !(qty > 0)) {
+                throw new Error(`Precio inválido para el producto "${item.name || item.id}": ${unitPrice}`);
             }
             return {
                 id: String(item.id),
-                title: String(item.name).substring(0, 256),
+                title: String(item.name || 'Producto').substring(0, 256),
                 unit_price: unitPrice,
-                quantity: Number(item.qty) || 1,
+                quantity: qty,
                 currency_id: 'ARS',
             };
         });
 
         const preference = new Preference(client);
-        
+
         // URL a la que volverá el usuario luego de pagar
-        const hostUrl = req.headers.origin || `https://${req.headers.host}`;
-        
+        const hostUrl = resolveHost(req);
+
         const result = await preference.create({
             body: {
                 items: items,
@@ -72,7 +96,7 @@ module.exports = async (req, res) => {
             }
         });
 
-        res.status(200).json({ 
+        res.status(200).json({
             id: result.id,
             init_point: result.init_point
         });
@@ -97,4 +121,3 @@ module.exports = async (req, res) => {
         res.status(500).json({ message: userMessage, error: error.message });
     }
 };
-

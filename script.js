@@ -378,6 +378,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function fetchUsdRate() { try { const controller = new AbortController(); const id = setTimeout(() => controller.abort(), 3500); const resp = await fetch('https://dolarapi.com/v1/dolares/blue', { signal: controller.signal }); clearTimeout(id); const data = await resp.json(); if (data && data.venta) usdRateARS = data.venta; } catch(e) { console.warn('API timeout'); } }
 
+        function escHtml(value) {
+            return String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[ch]));
+        }
+
         function renderStarsHtml(rating) {
         const hasRating = rating && typeof rating === 'number' && rating > 0;
         const r = hasRating ? Math.round(rating) : 0;
@@ -864,16 +870,12 @@ window.getInstallmentsHtml = function(price) {
                 }
             }).catch(e => console.error("Error loading store config:", e));
 
-            // Fetch USD rate in parallel (don't block product loading)
-            fetchUsdRate().then(() => {
-                if (applyDynamicPrices()) { renderProducts(); renderCarousel(); }
-            }).catch(() => {});
-            const querySnapshot = await db.collection("products").get();
-            products = [];
-            querySnapshot.forEach((doc) => {
-                products.push({ id: doc.id, ...doc.data() });
-            });
-            applyDynamicPrices();
+            // Los productos se cargan desde /api/products: el servidor calcula los
+            // precios en ARS y nunca envía costos ni márgenes al navegador.
+            const productsResp = await fetch('/api/products', { cache: 'no-store' });
+            if (!productsResp.ok) throw new Error('No se pudieron cargar los productos');
+            const productsData = await productsResp.json();
+            products = Array.isArray(productsData.products) ? productsData.products : [];
             window.products = products;
             if (products.length === 0) {
                 showEmptyProductsMessage();
@@ -892,13 +894,19 @@ window.getInstallmentsHtml = function(price) {
                 setTimeout(() => { if(typeof window.openProductModal === "function") window.openProductModal(pId); }, 300);
             }
 
-            // Recalcular precios cada 10 min con el dólar del momento
+            // Refrescar catálogo cada 10 min (precios recalculados en el servidor)
             setInterval(async () => {
-                await fetchUsdRate();
-                if (applyDynamicPrices()) {
-                    renderProducts();
-                    renderCarousel();
-                }
+                try {
+                    const r = await fetch('/api/products', { cache: 'no-store' });
+                    if (!r.ok) return;
+                    const d = await r.json();
+                    if (Array.isArray(d.products) && d.products.length) {
+                        products = d.products;
+                        window.products = products;
+                        renderProducts();
+                        renderCarousel();
+                    }
+                } catch (e) { /* se reintenta en el próximo ciclo */ }
             }, 10 * 60 * 1000);
         } catch(e) {
             console.error("Error fetching products", e);
@@ -1573,53 +1581,31 @@ window.getInstallmentsHtml = function(price) {
                     return;
                 }
 
-                // Calculate shipping if rate available
-                const provField = document.getElementById('checkoutProvince').value.trim();
-                const rate = findRateForProvince(provField);
-                let shippingCost = 0;
-                if (rate) {
-                    const totalKg = cart.reduce((s, i) => {
-                        const p = products.find(x => x.id === i.id);
-                        return s + ((p && p.peso) || 0.5) * i.qty;
-                    }, 0);
-                    shippingCost = rate.base + rate.perKg * totalKg;
-                }
-
-                // Save pending order to Firestore
-                const orderRef = await db.collection('orders').add({
-                    customer: customer,
-                    cart: cart.map(item => {
-                        const p = products.find(x => x.id === item.id);
-                        const costCurrency = (p && p.costCurrency) || 'ARS';
-                        const cost = (p && p.cost) || 0;
-                        const costARS = costCurrency === 'USD' ? cost * (usdRateARS || 0) : cost;
-                        const up = unitPriceForQty(item, item.qty);
-                        return {
-                            id: item.id,
-                            name: item.name,
-                            price: Number(up.price),
-                            qty: item.qty,
-                            tierMinQty: up.tier ? up.tier.minQty : null,
-                            cost: cost,
-                            costCurrency: costCurrency,
-                            costARS: costARS,
-                            margin: (p && p.margin) || 0
-                        };
-                    }),
-                    status: 'initiated',
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    total: cart.reduce((sum, item) => sum + (Number(unitPriceForQty(item, item.qty).price) * item.qty), 0),
-                    shippingCost: shippingCost,
-                    shippingProvince: provField
+                // Crear el pedido en el servidor: valida productos y calcula precios,
+                // costo, envío y total. El navegador no envía precios ni costos.
+                const orderResp = await fetch('/api/create-order', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        customer,
+                        cart: cart.map(item => ({ id: item.id, qty: item.qty }))
+                    })
                 });
+                const orderData = await orderResp.json();
+                if (!orderResp.ok || !orderData.orderId) {
+                    console.error('Error creando pedido:', orderData);
+                    showToast('No se pudo registrar el pedido: ' + (orderData.message || 'Error desconocido'), 'error', 5000);
+                    confirmPaymentBtn.textContent = 'Confirmar y Continuar al Pago';
+                    confirmPaymentBtn.disabled = false;
+                    return;
+                }
+                const orderId = orderData.orderId;
 
-                const orderId = orderRef.id;
-
-                // Send orderId and cart to Vercel checkout API
+                // El checkout de Mercado Pago se arma en el servidor desde el pedido guardado
                 const response = await fetch('/api/checkout', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ cart, orderId })
+                    body: JSON.stringify({ orderId })
                 });
 
                 const data = await response.json();
@@ -1949,11 +1935,11 @@ window.getInstallmentsHtml = function(price) {
                         card.className = 'review-card';
                         card.innerHTML = `
                             <div class="review-card-header">
-                                <strong>${r.userName || 'Anónimo'}</strong>
-                                <span>${dateStr}</span>
+                                <strong>${escHtml(r.userName || 'Anónimo')}</strong>
+                                <span>${escHtml(dateStr)}</span>
                             </div>
-                            <div class="stars">${renderStarsHtml(r.rating)}</div>
-                            ${r.comment ? `<p>${r.comment}</p>` : ''}
+                            <div class="stars">${renderStarsHtml(Number(r.rating) || 0)}</div>
+                            ${r.comment ? `<p>${escHtml(r.comment)}</p>` : ''}
                         `;
                         list.appendChild(card);
                     });
@@ -2081,9 +2067,24 @@ window.getInstallmentsHtml = function(price) {
                         snap.forEach(d => { total += d.data().rating || 0; count++; });
                         const avg = count > 0 ? total / count : 0;
                         const localProd = products.find(x => x.id === currentReviewProductId);
-                        if (localProd) { localProd.rating = avg; localProd.reviewCount = count; }
-                        renderProducts();
-                        try { await db.collection("products").doc(currentReviewProductId).update({ rating: avg, reviewCount: count }); } catch(e) {}
+                        if (localProd) { localProd.rating = avg; localProd.reviewCount = count; renderProducts(); }
+                        // El promedio se persiste en el servidor (products ya no es escribible por el público)
+                        const fbUser = firebase.auth().currentUser;
+                        const idToken = fbUser ? await fbUser.getIdToken() : '';
+                        const recalcResp = await fetch('/api/recalculate-rating', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': 'Bearer ' + idToken
+                            },
+                            body: JSON.stringify({ productId: currentReviewProductId })
+                        });
+                        if (recalcResp.ok && localProd) {
+                            const recalcData = await recalcResp.json();
+                            localProd.rating = recalcData.rating || 0;
+                            localProd.reviewCount = recalcData.reviewCount || 0;
+                            renderProducts();
+                        }
                     } catch(e) { console.error('Review post-processing error:', e); }
 
                     submitBtn.textContent = 'Enviar reseña';

@@ -308,33 +308,34 @@
             }
 
             try {
-                // 1. Fetch order details from Firestore
-                const orderDoc = await db.collection('orders').doc(orderId).get();
-                if (!orderDoc.exists) {
-                    throw new Error('El pedido no existe en nuestro sistema.');
-                }
-                const orderData = orderDoc.data();
-
-                // 2. Call our Vercel confirmation API to double check and send email via Resend
+                // Confirmar el pago en el servidor: él lee el pedido, valida el monto
+                // y actualiza el estado (el cliente no envía datos del pedido).
                 const response = await fetch('/api/confirm-payment', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         payment_id: paymentId,
-                        orderId: orderId,
-                        orderDetails: orderData
+                        orderId: orderId
                     })
                 });
 
                 const data = await response.json();
 
                 if (response.ok) {
-                    // Order already updated server-side by /api/confirm-payment
                     // Clear cart since payment is approved and processed
                     localStorage.removeItem('mimo_cart');
-                    
-                    gtag('event', 'purchase', { transaction_id: paymentId, value: orderData.total, currency: 'ARS', items: (orderData.cart||[]).map(i => ({ item_id: i.id, item_name: i.name, price: i.price, quantity: i.qty })) });
-                    
+
+                    try {
+                        if (typeof gtag === 'function') {
+                            gtag('event', 'purchase', {
+                                transaction_id: paymentId,
+                                value: data.total,
+                                currency: 'ARS',
+                                items: (data.items || []).map(i => ({ item_id: i.id, item_name: i.name, price: i.price, quantity: i.qty }))
+                            });
+                        }
+                    } catch (e) { /* analytics no debe bloquear el agradecimiento */ }
+
                     // Trigger animations and hide loading screen
                     launchConfetti();
                     overlay.classList.add('done');

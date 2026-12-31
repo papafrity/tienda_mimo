@@ -45,13 +45,17 @@
         let orderTotal = 0;
 
         if (orderId) {
-            db.collection("orders").doc(orderId).get().then(doc => {
-                if (doc.exists) {
-                    orderTotal = doc.data().total;
+            // Consulta pública mínima: solo total y estado (sin datos del cliente).
+            fetch("/api/order-summary?id=" + encodeURIComponent(orderId))
+                .then(r => r.ok ? r.json() : Promise.reject(new Error("Pedido no encontrado")))
+                .then(data => {
+                    orderTotal = Number(data.total) || 0;
                     document.getElementById("totalAmount").textContent = "$" + orderTotal.toLocaleString("es-AR", {minimumFractionDigits: 2});
                     setupWsBtn();
-                }
-            });
+                })
+                .catch(() => {
+                    document.getElementById("totalAmount").textContent = "No disponible";
+                });
         }
 
         db.collection("settings").doc("transfer").get().then(doc => {

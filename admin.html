@@ -190,7 +190,7 @@
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1rem;margin-top:1rem">
                     <div style="background:rgba(0,240,255,.05);border-radius:10px;padding:1rem;text-align:center">
                         <div style="font-size:1.8rem;font-weight:800;background:var(--gradient-glow);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;font-family:'Space Grotesk',sans-serif" id="statTotalRevenue">$0</div>
-                        <div style="color:var(--text-secondary);font-size:.8rem;margin-top:.3rem">Total Facturado</div>
+                        <div style="color:var(--text-secondary);font-size:.8rem;margin-top:.3rem">Total Facturado <span title="Solo productos. El envío lo paga el cliente y no se suma.">(sin envío)</span></div>
                     </div>
                     <div style="background:rgba(0,240,255,.05);border-radius:10px;padding:1rem;text-align:center">
                         <div style="font-size:1.8rem;font-weight:800;color:var(--accent-color);font-family:'Space Grotesk',sans-serif" id="statTotalOrders">0</div>
@@ -225,7 +225,12 @@
                         <input type="date" id="orderDateFilter" title="Filtrar por fecha" style="padding:.5rem;background:var(--surface-color);border:1px solid var(--surface-border);border-radius:8px;color:#fff;font-family:'Outfit',sans-serif;font-size:.85rem; color-scheme: dark;">
                         <input type="text" id="orderLocationFilter" placeholder="📍 Provincia / Ciudad" style="padding:.5rem 1rem;background:var(--surface-color);border:1px solid var(--surface-border);border-radius:8px;color:#fff;font-family:'Outfit',sans-serif;font-size:.85rem; max-width: 150px;">
                         <input type="text" id="orderClientFilter" placeholder="👤 Nombre Cliente" style="padding:.5rem 1rem;background:var(--surface-color);border:1px solid var(--surface-border);border-radius:8px;color:#fff;font-family:'Outfit',sans-serif;font-size:.85rem; max-width: 150px;">
-
+                        <select id="abandonedAgeFilter" title="Antigüedad de los pedidos iniciados a limpiar" style="padding:.5rem 1rem;background:var(--surface-color);border:1px solid var(--surface-border);border-radius:8px;color:#fff;font-family:'Outfit',sans-serif;font-size:.85rem">
+                            <option value="24">Abandonados +24 h</option>
+                            <option value="168">Abandonados +7 días</option>
+                            <option value="0">Todos los iniciados</option>
+                        </select>
+                        <button type="button" id="cleanupAbandonedBtn" class="magnetic-btn" title="Eliminar pedidos iniciados (abandonados)" style="background:rgba(255,193,7,.08);border:1px solid rgba(255,193,7,.55);color:#ffc107;padding:.5rem 1rem;border-radius:8px;font-size:.85rem;font-weight:600;cursor:pointer">🧹 Limpiar abandonados</button>
                     </div>
                 </div>
                 <div class="table-container">
