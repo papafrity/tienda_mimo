@@ -1641,6 +1641,20 @@ function orderToMillis(v) {
     return isNaN(t) ? 0 : t;
 }
 
+// Lista legible de productos vendidos en un pedido (con cantidades) para la tabla.
+function buildOrderProductsCell(order) {
+    const items = Array.isArray(order?.cart) ? order.cart : [];
+    if (!items.length) return '<span style="color:var(--text-secondary)">—</span>';
+    let totalUnits = 0;
+    const lines = items.map(item => {
+        const qty = Number(item?.qty) || 0;
+        totalUnits += qty;
+        const name = item?.name || item?.id || 'Producto';
+        return `<div class="order-product-line"><span class="order-product-qty">${qty}×</span><span class="order-product-name">${escRevHtml(name)}</span></div>`;
+    }).join('');
+    return `<div class="order-products-cell">${lines}<div class="order-products-total">${totalUnits} ${totalUnits === 1 ? 'unidad' : 'unidades'}</div></div>`;
+}
+
 function getAbandonedAgeHours() {
     return Number(document.getElementById('abandonedAgeFilter')?.value ?? 24) || 0;
 }
@@ -1785,7 +1799,7 @@ async function loadOrders() {
             tr.innerHTML = `
                 <td data-label="Cliente"><strong>${escRevHtml(customerName)}</strong></td>
                 <td data-label="Total">$${fmt(o.total || 0)}${o.shippingCost ? '<br><small style="color:var(--text-secondary)">+ envío $' + fmt(o.shippingCost) + '</small>' : ''}</td>
-                <td data-label="Productos">${(o.cart || []).reduce((s, i) => s + (Number(i.qty) || 0), 0)} items</td>
+                <td data-label="Productos">${buildOrderProductsCell(o)}</td>
                 <td data-label="Provincia">${escRevHtml(o.customer?.province || o.shippingProvince || '—')}</td>
                 <td data-label="Fecha" style="font-size:.85rem;white-space:nowrap">${dateStr}</td>
                 <td data-label="Estado"><span style="display:inline-block;padding:.2rem .6rem;border-radius:20px;font-size:.8rem;background:${statusBg};color:${statusColor}">${statusLabels[status] || escRevHtml(status)}</span></td>
