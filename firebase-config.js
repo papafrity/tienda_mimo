@@ -11,6 +11,10 @@ const firebaseConfig = {
 };
 
 const app = firebase.initializeApp(firebaseConfig);
+// Inicializar Auth ANTES de Firestore para que Firestore se suscriba al estado
+// de sesión (si se crea primero, tras recargar puede quedar sin credenciales
+// y las lecturas del admin fallan con "Missing or insufficient permissions").
+firebase.auth();
 const db = firebase.firestore();
 
 // Activar caché local (Offline Persistence) para que cargue ultra rápido sin esperar a internet

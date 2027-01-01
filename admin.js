@@ -11,9 +11,15 @@ const loginError = document.getElementById('loginError');
 // No se toma de localStorage para que otra cuenta de Google no pueda entrar al panel.
 const ADMIN_UID = 'LnoCiM6hGoNvKEglgminZN2JpxM2';
 
-function showDashboard() {
+async function showDashboard(user) {
     loginScreen.classList.add('hidden');
     dashboard.classList.remove('hidden');
+    // Esperar a que Auth entregue el token antes de consultar colecciones protegidas.
+    try {
+        if (user && typeof user.getIdToken === 'function') await user.getIdToken();
+    } catch (e) {
+        console.warn('No se pudo obtener el token de sesión:', e);
+    }
     loadProducts();
     // Refrescar pedidos y estadísticas al iniciar sesión (antes quedaban en 0 hasta pulsar "Actualizar")
     if (typeof loadOrders === 'function') loadOrders();
@@ -43,7 +49,7 @@ auth.onAuthStateChanged((user) => {
     if (user) {
         // Verificar que sea el admin autorizado
         if (user.uid === ADMIN_UID) {
-            showDashboard();
+            showDashboard(user);
         } else {
             loginError.textContent = '❌ Esta cuenta de Google no está autorizada como administrador.';
             auth.signOut();
@@ -1618,7 +1624,7 @@ document.getElementById('statYearFilter')?.addEventListener('input', () => {
     loadStats();
 });
 
-loadStats();
+// Las estadísticas se cargan al iniciar sesión (showDashboard), no antes de Auth.
 
 // ─── ORDER MANAGEMENT ─────────────────────────────────────
 const statusLabels = { initiated:'⚪ Iniciado', pending:'🟡 Pendiente', paid:'🟢 Pagado', shipped:'🔵 Enviado', delivered:'✅ Entregado', cancelled:'🔴 Cancelado' };
@@ -1934,7 +1940,7 @@ document.getElementById('reloadOrdersBtn').addEventListener('click', () => {
 });
 document.getElementById('abandonedAgeFilter')?.addEventListener('change', updateAbandonedCleanupButton);
 document.getElementById('cleanupAbandonedBtn')?.addEventListener('click', cleanupAbandonedOrders);
-loadOrders();
+// Los pedidos se cargan al iniciar sesión (showDashboard), no antes de Auth.
 
 // ─── GOOGLE IMAGES SEARCH// ─── GOOGLE IMAGES SEARCH (OPCIÓN 2B) ─────────────────────────
 const searchGoogleImagesBtn = document.getElementById('searchGoogleImagesBtn');
